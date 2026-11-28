@@ -1,0 +1,20 @@
+[package]
+name = "stanene-agent"
+description = "How agents reach Stanene: the socket's protocol, and `stanene mcp`, the MCP server agents run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "stanene"
+path = "src/bin/stanene.rs"
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
