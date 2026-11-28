@@ -102,14 +102,7 @@ wrap_app! {
             // not take. This comes after everything above that switches a
             // feature off, and adds to what they asked for.
             if browser_process {
-                let name: CefString = "disable-features".into();
-                let already = CefString::from(&command_line.switch_value(Some(&name))).to_string();
-                let features = [already.as_str(), "MacAppCodeSignClone"]
-                    .into_iter()
-                    .filter(|feature| !feature.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                command_line.append_switch_with_value(Some(&name), Some(&features.as_str().into()));
+                super::devtools_pipe::disable_feature(command_line, "MacAppCodeSignClone");
             }
             if let Some(port) = self.config.remote_debugging_port {
                 command_line.append_switch_with_value(
