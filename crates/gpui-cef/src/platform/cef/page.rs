@@ -310,6 +310,8 @@ impl PageState {
     pub(crate) fn take_auth_asks(&self, browser: i32) {
         for ask in auth_asks_of(browser) {
             let (host, realm, is_proxy) = ask.request;
+            // Says that it happened and not where: the log names no site.
+            log::info!("a page asks for a name and password");
             let id = self.next_id();
             let for_page = crate::is_at_host(&self.shared.url(), &host)
                 || crate::is_at_host(&self.navigating.borrow(), &host);

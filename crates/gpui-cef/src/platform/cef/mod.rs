@@ -185,6 +185,13 @@ impl Runtime {
             passwords::connect(&framework);
         }
 
+        // CEF does nothing between pages unless it is driven, and there may
+        // be no page for a long while: after a crash every tab comes back
+        // asleep. The pump used to start with the first webview, so until a
+        // tab was woken Chromium answered nothing, its helper processes gave
+        // up waiting for it, and no extension loaded, Stanene's own included.
+        pump::ensure_running();
+
         Ok(())
     }
 

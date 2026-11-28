@@ -1230,26 +1230,39 @@ def check_http_auth(ctx):
     page = ctx.page()
     _, height = page.viewport()
     start = page.url()
+    asked = "a page asks for a name and password"
+    before = ctx.app_log().count(asked)
     page.eval("location.href = '/auth'; 1")
     if not wait_until(lambda: ctx.site.requested("/auth"), 5):
         raise Failed("the page never reached the server")
 
     def strip():
+        # From Chromium 158 the login is asked for before anything commits,
+        # and a page waiting for it answers nothing over CDP, so its size
+        # cannot be read. The app's log says when the question reached it.
+        if ctx.app_log().count(asked) > before:
+            return "asked"
         try:
             return strip_appeared(page, height)
         except Failed:
             return None
 
-    # Chromium answers a page's 401 by committing an empty error page, and asks
-    # for the login after that, so the address changing says nothing yet.
-    seen = wait_until(strip, 6, 0.2)
+    # Chromium 156 answered a page's 401 by committing an empty error page,
+    # and asked for the login after that, so the address changing says nothing.
+    seen = wait_until(strip, 12, 0.2)
     page.cdp.send("Page.stopLoading")
+    if seen == "asked":
+        return "the app was asked for a name and password"
     if seen:
         return "a strip appeared above the page"
-    if page.url() == start:
+    try:
+        url = page.url()
+    except Failed:
+        raise Failed("the page waits, and the app was never asked for a login")
+    if url == start:
         raise Failed("the page waits with no strip above it")
     body = page.eval("document.body ? document.body.innerText.trim() : ''")
-    raise Failed(f"went straight to {page.url()}, showing {body[:60]!r}")
+    raise Failed(f"went straight to {url}, showing {body[:60]!r}")
 
 
 @check("mailto", "A mailto link leaves the page alone")

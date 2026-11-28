@@ -116,6 +116,10 @@ struct Badge {
     color: u32,
 }
 
+/// How many times Chromium is asked which extensions it loaded at launch
+/// before giving up. Each try waits ten seconds for its answer.
+const LIST_ATTEMPTS: u32 = 6;
+
 impl Default for Badge {
     fn default() -> Self {
         Self {
@@ -533,15 +537,27 @@ impl Hub {
     /// their ids and opens their host pages.
     fn load_installed(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async { gpui_cef::extensions::loaded() })
-                .await;
-            let loaded = match loaded {
-                Ok(loaded) => loaded,
-                Err(error) => {
-                    log::error!("could not list extensions: {error}");
-                    return;
+            // Chromium can be slow to answer right after it starts, most of
+            // all when no page is loading: after a crash the tabs come back
+            // asleep, and a window behind others gets little time to run. One
+            // unanswered question used to leave every extension, Stanene's own
+            // included, off until the next launch. So it is asked again.
+            let mut attempt = 1;
+            let loaded = loop {
+                let answer = cx
+                    .background_executor()
+                    .spawn(async { gpui_cef::extensions::loaded() })
+                    .await;
+                match answer {
+                    Ok(loaded) => break loaded,
+                    Err(error) if attempt < LIST_ATTEMPTS => {
+                        log::warn!("could not list extensions, asking again: {error}");
+                        attempt += 1;
+                    }
+                    Err(error) => {
+                        log::error!("could not list extensions: {error}");
+                        return;
+                    }
                 }
             };
             this.update(cx, |this, cx| {
