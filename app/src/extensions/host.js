@@ -26,6 +26,10 @@ channel.onmessage = ({ data }) => {
   }
 };
 
+// A call the browser keeps for later, as a popup asked for during a first
+// run: the extension waits longer for it.
+window.__embedderHold = (id) => channel.postMessage({ kind: 'hold', id });
+
 window.__embedderReply = (id, value, error) => {
   seen.delete(id);
   channel.postMessage({ kind: 'reply', id, value, error });
