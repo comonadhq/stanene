@@ -91,6 +91,11 @@ def test_apply_patches(
     return rejected
 
 
+def refresh_workspace_lockfile(root: pathlib.Path) -> None:
+    subprocess.run(["bash", str((root / "scripts/vendor-gpui.sh").resolve())], cwd=root, check=True)
+    subprocess.run(["cargo", "update", "--workspace"], cwd=root, check=True)
+
+
 def run_zed_bump(
     root: pathlib.Path,
     zed_source: str,
@@ -99,6 +104,7 @@ def run_zed_bump(
     *,
     write_pins: bool = True,
     commit_and_push: bool = False,
+    refresh_lockfile: bool = False,
     base_ref: str = "origin/main",
 ) -> ZedBumpResult:
     validate_target_rev(target_rev)
@@ -142,7 +148,12 @@ def run_zed_bump(
         cef_bump.git_checkout_branch(root, BRANCH, base_ref=base_ref)
         pins["zed_rev"] = target_rev
         pins_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
-        cef_bump.git_commit_and_push(root, BRANCH, ["pins.json"], title)
+        files_to_commit = ["pins.json"]
+        if refresh_lockfile:
+            refresh_workspace_lockfile(root)
+            if (root / "Cargo.lock").is_file():
+                files_to_commit.append("Cargo.lock")
+        cef_bump.git_commit_and_push(root, BRANCH, files_to_commit, title)
     elif write_pins:
         pins["zed_rev"] = target_rev
         pins_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
@@ -185,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         forge,
         write_pins=not args.dry_run,
         commit_and_push=not args.dry_run,
+        refresh_lockfile=not args.dry_run,
     )
     print(f"zed-bump: status={res.status} target={res.target_rev[:12]} pr={res.pr_number} issue={res.issue_number}")
     return 0

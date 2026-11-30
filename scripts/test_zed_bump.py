@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cef_bump
@@ -110,6 +111,45 @@ class ZedBumpTests(unittest.TestCase):
             (root / "pins.json").write_text(json.dumps({"zed_rev": "a" * 40}), encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 zed_bump.run_zed_bump(root, str(root), "b" * 40, cef_bump.DryRunForge())
+
+    def test_refresh_lockfile_updates_and_commits_cargo_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            root, zed, clean_sha, _ = self._make_fixture(t)
+            (root / "Cargo.lock").write_text('version = 4\n# old\n', encoding="utf-8")
+            bare = t / "origin.git"
+            _git(t, "init", "-q", "--bare", str(bare))
+            _git(root, "init", "-q", "-b", "main")
+            _git(root, "remote", "add", "origin", str(bare))
+            _git(root, "add", ".")
+            _git(root, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init")
+            _git(root, "push", "-q", "-u", "origin", "main")
+
+            def fake_refresh(repo_root: pathlib.Path) -> None:
+                (repo_root / "Cargo.lock").write_text('version = 4\n# refreshed\n', encoding="utf-8")
+
+            forge = cef_bump.DryRunForge()
+            with mock.patch.object(zed_bump, "refresh_workspace_lockfile", side_effect=fake_refresh) as refresh_mock:
+                res = zed_bump.run_zed_bump(
+                    root, str(zed), clean_sha, forge, commit_and_push=True, refresh_lockfile=True
+                )
+            refresh_mock.assert_called_once_with(root)
+            self.assertEqual(res.status, "pr-opened")
+            self.assertIn("# refreshed", _git(bare, "show", f"refs/heads/{zed_bump.BRANCH}:Cargo.lock"))
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_run):
+            zed_bump.refresh_workspace_lockfile(zed_bump.ROOT)
+        self.assertEqual(calls[0][0], "bash")
+        self.assertTrue(calls[0][1].endswith("scripts/vendor-gpui.sh"))
+        self.assertEqual(calls[1], ["cargo", "update", "--workspace"])
+        wf = (zed_bump.ROOT / ".github/workflows/zed-bump.yml").read_text(encoding="utf-8")
+        self.assertIn("dtolnay/rust-toolchain", wf)
 
 
 if __name__ == "__main__":
