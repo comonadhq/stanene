@@ -3,26 +3,61 @@ import Base from '../layouts/Base.astro';
 ---
 <Base
   title="Privacy - Stanene Browser"
-  description="Stanene Browser privacy statement, crash reporting, and contact addresses."
+  description="Stanene Browser privacy statement, opt-in usage counts, opt-in crash reports, and contact addresses."
 >
   <h1>Privacy</h1>
   <p>
-    Stanene Browser ships with telemetry turned off and runs no analytics, usage-count,
-    or background crash-reporting service. It collects no browsing history, search queries,
-    or unique device identifiers.
+    Stanene Browser never collects browsing history, search queries, open tabs, or persistent
+    device identifiers. Nothing leaves your Mac without your explicit choice. Dev builds and
+    builds from source include no telemetry or crash-reporting keys.
   </p>
 
-  <h2>Opt-in crash reports and feedback</h2>
+  <h2>Opt-in anonymous usage counts (PostHog EU)</h2>
   <p>
-    Nothing leaves your Mac automatically. If Stanene Browser crashes, the next launch offers
-    <strong>Report...</strong>, which opens an email draft to
-    <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a> with the local panic log or
-    macOS <code>.ips</code> report attached so you can inspect or remove it before sending.
-    <strong>Help &gt; Send Feedback...</strong> works the same way and replaces your home
-    folder path with <code>~</code> in the attached log.
+    Official signed releases ask once whether you want to help count Stanene Browser users.
+    If you opt in, Stanene sends an anonymous <code>installed</code> event once and at most
+    one <code>active_day</code> event per UTC day to our EU PostHog project
+    (<code>eu.i.posthog.com</code>).
   </p>
+  <ul>
+    <li>
+      <strong>Data sent:</strong> Stanene version, macOS version, and CPU architecture only.
+    </li>
+    <li>
+      <strong>Privacy controls:</strong> Every event uses a new random ID, disables person
+      profiles and GeoIP lookup, and discards client IP addresses on the server.
+    </li>
+    <li>
+      <strong>Opt out any time:</strong> Change the switch in Settings, set
+      <code>DO_NOT_TRACK=1</code>, or run
+      <code>defaults write uk.co.comonad.stanene TelemetryDisabled -bool true</code>.
+    </li>
+  </ul>
 
-  <h2>Network requests made by the browser</h2>
+  <h2>Opt-in crash reports (Sentry EU) and feedback</h2>
+  <p>
+    Crash reports never send automatically. After a panic or native crash, the next launch
+    shows a recovery card and asks before sending:
+  </p>
+  <ul>
+    <li>
+      <strong>Send to Sentry EU:</strong> In official signed releases, clicking
+      <strong>Send</strong> submits a scrubbed crash summary to our EU Sentry project
+      (<code>ingest.de.sentry.io</code>, server-side IP scrubbing enabled). Reports include
+      only Stanene and macOS versions, CPU architecture, crash kind, scrubbed stack frames,
+      and Mach-O binary UUIDs for symbolication. Panic message text, URLs, and home-folder
+      names are stripped.
+    </li>
+    <li>
+      <strong>Email fallback and feedback:</strong> If delivery fails, or in unconfigured
+      builds, <strong>Report...</strong> opens an email draft to
+      <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a> with the local crash file
+      attached so you can inspect it first. <strong>Help &gt; Send Feedback...</strong> works
+      the same way and replaces your home folder path with <code>~</code>.
+    </li>
+  </ul>
+
+  <h2>Other network requests made by the browser</h2>
   <ul>
     <li>
       <strong>Software updates:</strong> Signed releases check
@@ -42,7 +77,7 @@ import Base from '../layouts/Base.astro';
 
   <h2>Contact</h2>
   <p>
-    Send support, feedback, or opt-in crash reports to
+    Send support, feedback, or crash reports to
     <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a> or open an issue on
     <a href="https://github.com/vahaah/stanene/issues">GitHub</a>.
     Report security vulnerabilities privately through

@@ -223,14 +223,16 @@ fn build_binaries(profile: Profile, signed: bool, signing: &Signing) -> anyhow::
     } else {
         command.env_remove(SIGNED_BUILD_VAR);
     }
-    match telemetry::for_build(telemetry::configured()?, signing) {
-        Some(config) => {
-            command.env(telemetry::KEY_VAR, config.key);
-            command.env(telemetry::HOST_VAR, config.host);
+    command.env_remove(telemetry::KEY_VAR);
+    command.env_remove(telemetry::HOST_VAR);
+    command.env_remove(telemetry::SENTRY_DSN_VAR);
+    if let Some(config) = telemetry::for_build(telemetry::configured()?, signing) {
+        if let Some(posthog) = config.posthog {
+            command.env(telemetry::KEY_VAR, posthog.key);
+            command.env(telemetry::HOST_VAR, posthog.host);
         }
-        None => {
-            command.env_remove(telemetry::KEY_VAR);
-            command.env_remove(telemetry::HOST_VAR);
+        if let Some(dsn) = config.sentry_dsn {
+            command.env(telemetry::SENTRY_DSN_VAR, dsn);
         }
     }
     let status = command.status().context("could not start cargo")?;

@@ -192,11 +192,29 @@ fn notice(
     })
 }
 
-/// How many frames of the crashed thread a report keeps: where it went
-/// wrong, without the long tail every thread shares.
-const MAX_FRAMES: usize = 16;
+/// How many frames of the crashed thread a report keeps.
+const MAX_FRAMES: usize = 64;
 /// How much of any one piece of text a report keeps.
 const MAX_TEXT: usize = 300;
+
+/// One frame from a macOS `.ips` crash report, for native symbolication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeFrame {
+    pub image: String,
+    pub base: u64,
+    pub offset: u64,
+    pub symbol: Option<String>,
+}
+
+/// One Mach-O binary image referenced by a crashed thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DebugImage {
+    pub name: String,
+    pub uuid: String,
+    pub base: u64,
+    pub size: u64,
+    pub arch: Option<String>,
+}
 
 /// What a crash report sends: where in the browser's code it went wrong,
 /// and nothing about what was being browsed. Everything in it comes from the
@@ -219,11 +237,15 @@ pub struct Summary {
     /// The images those frames are in, with the UUIDs that find their
     /// symbols: `name uuid`.
     pub images: Vec<String>,
+    /// Structured native frames for Mach-O symbolication, innermost first.
+    pub native_frames: Vec<NativeFrame>,
+    /// Mach-O images referenced by [`Self::native_frames`].
+    pub debug_images: Vec<DebugImage>,
 }
 
 impl Summary {
     /// From the log the panic hook writes (see [`report`]).
-    fn from_panic_log(text: &str) -> Option<Self> {
+    pub(crate) fn from_panic_log(text: &str) -> Option<Self> {
         let field = |name: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(name))
@@ -252,12 +274,14 @@ impl Summary {
                 .map(panic_cause),
             frames,
             images: Vec::new(),
+            native_frames: Vec::new(),
+            debug_images: Vec::new(),
         })
     }
 
     /// From the `.ips` file macOS writes: a line of JSON about the report,
     /// then the report as JSON.
-    fn from_system_report(text: &str) -> Option<Self> {
+    pub(crate) fn from_system_report(text: &str) -> Option<Self> {
         let (_, body) = text.split_once('\n')?;
         let report: Value = serde_json::from_str(body).ok()?;
         let exception = &report["exception"];
@@ -273,13 +297,9 @@ impl Summary {
             .and_then(|index| threads.get(index as usize))
             .or_else(|| threads.iter().find(|thread| thread["triggered"] == true))?;
         let used = report["usedImages"].as_array().cloned().unwrap_or_default();
-        let image_name = |index: usize| {
-            used.get(index)
-                .and_then(|image| image["name"].as_str())
-                .unwrap_or("?")
-                .to_string()
-        };
         let mut images = Vec::new();
+        let mut debug_images = Vec::new();
+        let mut native_frames = Vec::new();
         let frames = crashed["frames"]
             .as_array()?
             .iter()
@@ -287,20 +307,39 @@ impl Summary {
             .map(|frame| {
                 let index = frame["imageIndex"].as_u64().unwrap_or(u64::MAX) as usize;
                 let offset = frame["imageOffset"].as_u64().unwrap_or(0);
-                if let Some(image) = used.get(index) {
-                    let entry = format!(
-                        "{} {}",
-                        image["name"].as_str().unwrap_or("?"),
-                        image["uuid"].as_str().unwrap_or("?")
-                    );
+                let (name, base) = if let Some(image) = used.get(index) {
+                    let name = scrub(image["name"].as_str().unwrap_or("?"));
+                    let uuid = image["uuid"].as_str().unwrap_or("?");
+                    let base = image["base"].as_u64().unwrap_or(0);
+                    let size = image["size"].as_u64().unwrap_or(0);
+                    let arch = image["arch"].as_str().map(str::to_string);
+                    let entry = format!("{name} {uuid}");
                     if !images.contains(&entry) {
                         images.push(entry);
+                        if uuid != "?" && !uuid.is_empty() {
+                            debug_images.push(DebugImage {
+                                name: name.clone(),
+                                uuid: uuid.to_string(),
+                                base,
+                                size,
+                                arch,
+                            });
+                        }
                     }
-                }
+                    (name, base)
+                } else {
+                    ("?".to_string(), 0)
+                };
                 let symbol = frame["symbol"].as_str().map(scrub);
+                native_frames.push(NativeFrame {
+                    image: name.clone(),
+                    base,
+                    offset,
+                    symbol: symbol.clone(),
+                });
                 match symbol {
-                    Some(symbol) => format!("{}+0x{offset:x} {symbol}", image_name(index)),
-                    None => format!("{}+0x{offset:x}", image_name(index)),
+                    Some(symbol) => format!("{name}+0x{offset:x} {symbol}"),
+                    None => format!("{name}+0x{offset:x}"),
                 }
             })
             .collect();
@@ -310,20 +349,9 @@ impl Summary {
             cause: None,
             frames,
             images,
+            native_frames,
+            debug_images,
         })
-    }
-
-    /// The event's properties.
-    pub fn to_properties(&self) -> serde_json::Map<String, Value> {
-        let mut properties = serde_json::Map::new();
-        properties.insert("crash_kind".into(), self.kind.clone().into());
-        properties.insert("crash_detail".into(), self.detail.clone().into());
-        if let Some(cause) = self.cause {
-            properties.insert("crash_cause".into(), cause.into());
-        }
-        properties.insert("crash_frames".into(), self.frames.clone().into());
-        properties.insert("crash_images".into(), self.images.clone().into());
-        properties
     }
 
     /// One line for the card about what was sent.
@@ -579,9 +607,6 @@ mod tests {
 
     #[test]
     fn no_word_of_a_panics_message_is_sent() {
-        // What slipped past scrubbing words with `://` in them: a host on
-        // its own, a URL printed with Debug, a file name, a user name with a
-        // space in it, and the text a bad string slice quotes.
         for message in [
             "could not reach secret.example",
             "Url { scheme: \"https\", host: Some(Domain(\"secret.example\")) }",
@@ -591,7 +616,9 @@ mod tests {
         ] {
             let text = report(0, "main", "app/src/a.rs:1:2", message, "");
             let summary = Summary::from_panic_log(&text).unwrap();
-            let sent = serde_json::Value::Object(summary.to_properties()).to_string();
+            let sent =
+                crate::sentry::event_payload(&summary, "0123456789abcdef0123456789abcdef", 0)
+                    .to_string();
             for word in ["secret", "Tax", "First", "Last"] {
                 assert!(!sent.contains(word), "{message}: {sent}");
             }
@@ -607,21 +634,9 @@ mod tests {
             "called `Option::unwrap()` on a `None` value",
             "",
         );
-        let properties = Summary::from_panic_log(&text).unwrap().to_properties();
-        let mut keys: Vec<_> = properties.keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        assert_eq!(
-            keys,
-            [
-                "crash_cause",
-                "crash_detail",
-                "crash_frames",
-                "crash_images",
-                "crash_kind"
-            ]
-        );
-        assert_eq!(properties["crash_detail"], "app/src/tabs.rs:40");
-        assert_eq!(properties["crash_cause"], "unwrap on None");
+        let summary = Summary::from_panic_log(&text).unwrap();
+        assert_eq!(summary.detail, "app/src/tabs.rs:40");
+        assert_eq!(summary.cause, Some("unwrap on None"));
     }
 
     #[test]
