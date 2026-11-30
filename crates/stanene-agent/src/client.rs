@@ -1,7 +1,8 @@
 //! One connection to Stanene, as an agent's end holds it.
 //!
 //! Requests can overlap: an agent may ask for a screenshot while Stanene is
-//! still waiting for the person to answer `take_over`. So every request
+//! still waiting for the person to answer a `switch_space` to a space that
+//! asks first. So every request
 //! carries its own id, a thread reads Stanene's answers as they come, and each
 //! goes to the call waiting for it.
 
