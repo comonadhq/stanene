@@ -35,6 +35,8 @@ fn is_web_url(url: &str) -> bool {
     url.len() <= MAX_URL && (url.starts_with("https://") || url.starts_with("http://"))
 }
 
+const MAX_PROFILE_FOLDER_BYTES: usize = 240;
+
 fn sanitize_profile(profile: Option<String>) -> Option<String> {
     let raw = profile?;
     let trimmed = raw.trim();
@@ -42,10 +44,11 @@ fn sanitize_profile(profile: Option<String>) -> Option<String> {
         || trimmed == profiles::AGENTS
         || trimmed == profiles::AGENTS_FOLDER
         || trimmed.chars().any(char::is_control)
+        || profiles::folder_name(trimmed).len() > MAX_PROFILE_FOLDER_BYTES
     {
         return None;
     }
-    Some(clipped(trimmed, MAX_NAME))
+    Some(trimmed.to_string())
 }
 
 fn sanitize_pins(pins: Vec<SavedPin>) -> Vec<SavedPin> {
@@ -461,5 +464,46 @@ mod tests {
             Some("Work")
         ));
         assert!(!space_matches_saved("Personal", None, "Work", None));
+    }
+
+    #[test]
+    fn long_profile_names_keep_exact_folder_identity() {
+        let dir = scratch("long-profile");
+        let long_a = format!("{}alpha", "a".repeat(64));
+        let long_b = format!("{}beta", "a".repeat(64));
+        let folder_a = profiles::folder_name(&long_a);
+        let folder_b = profiles::folder_name(&long_b);
+        assert_ne!(folder_a, folder_b);
+
+        let prefs = json!({
+            "spaces": [
+                { "name": "A", "profile": long_a },
+                { "name": "B", "profile": long_b }
+            ]
+        });
+        fs::write(dir.join("ui-preferences.json"), prefs.to_string()).unwrap();
+        write_chromium_history(&dir.join(&folder_a), "https://a.example/", "A");
+        write_chromium_history(&dir.join(&folder_b), "https://b.example/", "B");
+
+        let imported = read_folder(&dir, None).unwrap();
+        assert_eq!(imported.spaces[0].profile.as_deref(), Some(long_a.as_str()));
+        assert_eq!(imported.spaces[1].profile.as_deref(), Some(long_b.as_str()));
+        let imported_profiles: Vec<&str> = imported
+            .history_sources
+            .iter()
+            .map(|src| src.profile.as_str())
+            .collect();
+        assert!(imported_profiles.contains(&folder_a.as_str()));
+        assert!(imported_profiles.contains(&folder_b.as_str()));
+        assert_eq!(
+            profiles::folder_name(imported.spaces[0].profile.as_deref().unwrap()),
+            folder_a
+        );
+        assert_eq!(
+            profiles::folder_name(imported.spaces[1].profile.as_deref().unwrap()),
+            folder_b
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -42,7 +42,7 @@ pub(crate) const AGENTS_FOLDER: &str = "agents-profile";
 
 /// A profile's folder name, from its name. It goes in a path, and the name may
 /// come from another browser's files, so anything but letters and digits goes.
-pub(super) fn folder_name(name: &str) -> String {
+pub(crate) fn folder_name(name: &str) -> String {
     if name == AGENTS {
         return AGENTS_FOLDER.to_string();
     }
