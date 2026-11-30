@@ -439,10 +439,14 @@ impl BrowserWindow {
         let showing = self.current;
 
         for saved in spaces {
-            let found = self
-                .spaces
-                .iter()
-                .position(|space| space.name == saved.name);
+            let found = self.spaces.iter().position(|space| {
+                profile_folder::space_matches_saved(
+                    &space.name,
+                    space.profile.as_deref(),
+                    &saved.name,
+                    saved.profile.as_deref(),
+                )
+            });
             let index = match found {
                 Some(index) => {
                     if self.spaces[index].icon.is_empty() && !saved.icon.is_empty() {

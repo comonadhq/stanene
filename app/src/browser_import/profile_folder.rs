@@ -165,6 +165,15 @@ fn discover_history_sources(dir: &Path) -> Vec<history::Source> {
     sources
 }
 
+pub fn space_matches_saved(
+    existing_name: &str,
+    existing_profile: Option<&str>,
+    saved_name: &str,
+    saved_profile: Option<&str>,
+) -> bool {
+    existing_name == saved_name && profiles::same(existing_profile, saved_profile)
+}
+
 pub fn read_folder(
     dir: &Path,
     current_profile: Option<&Path>,
@@ -434,5 +443,23 @@ mod tests {
         assert!(read_folder(&dir, None).is_err());
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn conflicting_profile_spaces_stay_separate_so_history_matches() {
+        assert!(space_matches_saved("Personal", None, "Personal", None));
+        assert!(space_matches_saved(
+            "Work",
+            Some("Work"),
+            "Work",
+            Some("work")
+        ));
+        assert!(!space_matches_saved(
+            "Personal",
+            None,
+            "Personal",
+            Some("Work")
+        ));
+        assert!(!space_matches_saved("Personal", None, "Work", None));
     }
 }
