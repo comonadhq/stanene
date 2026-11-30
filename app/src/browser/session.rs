@@ -779,13 +779,11 @@ impl BrowserWindow {
         let summary = notice
             .summary
             .clone()
-            .filter(|_| crate::telemetry::available());
+            .filter(|_| crate::sentry::available());
         let can_send = summary.is_some();
         let (detail, send) = match summary {
             Some(summary) => (
-                // True to `crash::Summary` and `telemetry::base_properties`.
-                // Should it not go, the mail that opens instead is for the
-                // person to read before sending, as below.
+                // Fall back to mail if Sentry delivery fails so the report is not lost.
                 format!(
                     "Send a crash report so we can fix it? It says where in {name}'s code it \
                      crashed ({}) and which versions of {name} and macOS you have, and nothing \
@@ -796,16 +794,12 @@ impl BrowserWindow {
                 strip_button("crash-notice-send", "Send", true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let log = log.clone();
-                        crate::telemetry::send_crash_report(
-                            summary.clone(),
-                            cx,
-                            move |sent, cx| {
-                                // It was meant to go: offer the mail rather than lose it.
-                                if !sent {
-                                    crate::crash_report::compose(Some(&log), cx);
-                                }
-                            },
-                        );
+                        crate::sentry::send_crash_report(summary.clone(), cx, move |sent, cx| {
+                            // It was meant to go: offer the mail rather than lose it.
+                            if !sent {
+                                crate::crash_report::compose(Some(&log), cx);
+                            }
+                        });
                         this.crash_notice = None;
                         cx.notify();
                     }))

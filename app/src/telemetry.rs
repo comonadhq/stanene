@@ -1,18 +1,17 @@
-//! Counting how many people use the browser, and crash reports they choose
-//! to send. That is all that is ever sent, and only to PostHog.
+//! Anonymous opt-in usage counts sent to PostHog.
 //!
 //! What goes out, and when:
 //!
 //! - `installed`, once, after the user agreed to usage counts.
 //! - `active_day`, at most once per UTC day while the browser runs, after the
 //!   same agreement.
-//! - `crash_report`, only when the user presses Send on the card after a
-//!   crash. That card asks each time, whatever the usage counts setting says.
+//!
+//! Crash reports go to Sentry separately (`crate::sentry`), only when the user
+//! clicks Send on the recovery card.
 //!
 //! Each event carries the browser's version, macOS's version and the CPU
-//! type, and a crash report what [`crate::crash::Summary`] holds. None
-//! carries an id: `distinct_id` is new and random for every event, and
-//! events are sent as anonymous, so PostHog makes no person of them.
+//! type. None carries an id: `distinct_id` is new and random for every event,
+//! and events are sent as anonymous, so PostHog makes no person of them.
 //! `$geoip_disable` stops it working out a place from the IP address, and the
 //! PostHog project is set to discard addresses. No addresses of pages, no
 //! searches, nothing about tabs.
@@ -69,8 +68,12 @@ fn do_not_track(value: Option<&str>) -> bool {
     })
 }
 
-fn turned_off_outside() -> bool {
+pub(crate) fn turned_off_outside() -> bool {
     do_not_track(std::env::var("DO_NOT_TRACK").ok().as_deref()) || platform::disabled_by_default()
+}
+
+pub(crate) fn os_version() -> String {
+    platform::os_version()
 }
 
 /// Whether to ask about usage counts: there is something to ask about, and
@@ -196,35 +199,6 @@ pub fn send_due(cx: &App) {
         .detach();
 }
 
-/// Sends a crash report the person chose to send. `done` hears whether it
-/// went.
-pub fn send_crash_report(
-    summary: crate::crash::Summary,
-    cx: &mut App,
-    done: impl FnOnce(bool, &mut App) + 'static,
-) {
-    if !available() {
-        done(false, cx);
-        return;
-    }
-    let mut properties = base_properties();
-    properties.extend(summary.to_properties());
-    let task = cx
-        .background_executor()
-        .spawn(async move { send("crash_report", properties) });
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        let sent = match task.await {
-            Ok(()) => true,
-            Err(error) => {
-                log::warn!("could not send the crash report: {error}");
-                false
-            }
-        };
-        cx.update(|cx| done(sent, cx));
-    })
-    .detach();
-}
-
 /// What every event says: versions and CPU, and the flags that keep it
 /// anonymous.
 fn base_properties() -> Map<String, Value> {
@@ -248,7 +222,7 @@ fn body(key: &str, event: &str, distinct_id: &str, properties: Map<String, Value
 }
 
 /// A new random id, so no two events can be tied together.
-fn random_id() -> String {
+pub(crate) fn random_id() -> String {
     use ring::rand::SecureRandom as _;
     let mut bytes = [0u8; 16];
     if ring::rand::SystemRandom::new().fill(&mut bytes).is_err() {

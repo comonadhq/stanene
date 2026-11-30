@@ -35,6 +35,7 @@ mod reader;
 mod restore;
 mod routes;
 mod screen_capture;
+mod sentry;
 mod session;
 mod settings;
 mod site_settings;

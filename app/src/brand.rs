@@ -26,6 +26,7 @@ pub(crate) use {name, short_name};
 
 pub const NAME: &str = name!();
 pub const SHORT_NAME: &str = short_name!();
+pub const IDENTIFIER: &str = "uk.co.comonad.stanene";
 
 /// The scheme of the browser's own pages: `stanene://settings`.
 pub const SCHEME: &str = "stanene";
@@ -175,6 +176,7 @@ mod tests {
     fn the_bundle_is_named_the_same() {
         let manifest = include_str!("../Cargo.toml");
         assert!(manifest.contains(&format!("display-name = \"{NAME}\"")));
+        assert!(manifest.contains(&format!("identifier = \"{IDENTIFIER}\"")));
     }
 
     #[test]

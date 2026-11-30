@@ -1,5 +1,6 @@
 {
-  "posthog_key": "",
-  "posthog_host": "",
+  "posthog_key": "phc_yjgiepwHrhfhoNPvUpvkZwSAQ5mc2JAFV9kmFtEQGaUE",
+  "posthog_host": "https://eu.i.posthog.com",
+  "sentry_dsn": "https://cf0cc187b6315155b59afcf0af8ff655@o4507974467452928.ingest.de.sentry.io/4512522142941264",
   "team_id": "2NXKTJVY86"
 }

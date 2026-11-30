@@ -2,3 +2,7 @@ title = "Stanene gitleaks configuration"
 
 [extend]
 useDefault = true
+
+[[allowlists]]
+description = "Public write-only PostHog project ingest key (phc_*)"
+regexes = ['''^phc_[A-Za-z0-9]{30,80}$''']

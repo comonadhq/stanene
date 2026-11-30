@@ -1,6 +1,6 @@
 # 0005. Operations use opt-in mail crash reports, no Safe Browsing service, and Comonad mail
 
-Status: Accepted
+Status: Accepted (D1 amended by ADR 0006)
 Date: 2026-11-30
 Supersedes: none
 Amends: none
