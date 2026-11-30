@@ -20,7 +20,12 @@ staneneLattice.turning($('lattice'));
 // The usage step is there only while there is a question to ask, and the
 // Safari one only once Safari has been picked to import from.
 let viaSafari = false;
-const shown = () => steps.filter(({ dataset: { step } }) => (step !== 'usage' || askUsage) && (step !== 'safari' || viaSafari));
+let viaProfileFolder = false;
+const shown = () => steps.filter(({ dataset: { step } }) =>
+  (step !== 'usage' || askUsage)
+  && (step !== 'safari' || viaSafari)
+  && (step !== 'profile-folder' || viaProfileFolder)
+);
 
 const rail = () => {
   const list = shown();
@@ -37,6 +42,10 @@ const show = (step) => {
   const list = shown();
   document.body.dataset.dir = from && list.indexOf(step) < list.indexOf(from) ? 'back' : 'on';
   document.body.dataset.step = step.dataset.step;
+  if (step.dataset.step === 'import') {
+    viaSafari = false;
+    viaProfileFolder = false;
+  }
   at = step;
   rail();
   const mine = ++turn;
@@ -278,6 +287,12 @@ const chosen = () => sources.filter((source) => (source.key ?? source.browser) =
 
 $('import-run').onclick = () => {
   if (browsers().find((one) => one.key === picked)?.guided) {
+    if (picked === 'profile-folder') {
+      viaSafari = false;
+      viaProfileFolder = true;
+      return goTo('profile-folder');
+    }
+    viaProfileFolder = false;
     viaSafari = true;
     return goTo('safari');
   }
@@ -317,12 +332,43 @@ const showSafari = (state) => {
   $('safari-warnings').hidden = warnings.length === 0;
   $('safari-warnings').replaceChildren(...warnings.map((warning) => stanene.node('li', '', warning)));
   // The steps are done with.
-  document.querySelector('.guide').hidden = true;
+  document.querySelector('[data-step="safari"] .guide').hidden = true;
   $('safari-lead').hidden = true;
   $('safari-zone').hidden = true;
   $('safari-choose').hidden = true;
   $('safari-skip').hidden = true;
   $('safari-continue').hidden = false;
+};
+
+for (const id of ['folder-zone', 'folder-choose']) $(id).onclick = () => stanene.send('import-folder');
+
+const showProfileFolder = (state) => {
+  const say = (text) => {
+    $('folder-status').hidden = !text;
+    $('folder-status').textContent = text ?? '';
+  };
+  const busy = Boolean(state.running);
+  $('folder-zone').disabled = busy;
+  $('folder-choose').disabled = busy;
+  if (busy) return say(state.step ?? 'Bringing it over…');
+  if (state.error) return say(`That didn't work: ${state.error}`);
+  if (!state.done) return say('');
+  const done = state.done;
+  const parts = [];
+  if (done.spaces) parts.push(plural(done.spaces, 'space', 'spaces'));
+  if (done.favorites) parts.push(plural(done.favorites, 'favorite', 'favorites'));
+  if (done.bookmarks) parts.push(plural(done.bookmarks, 'pin', 'pins'));
+  if (done.history) parts.push(plural(done.history, 'page of history', 'pages of history'));
+  say(parts.length ? `Brought over ${parts.join(', ')}.` : 'There was nothing new in that folder to bring over.');
+  const warnings = done.warnings ?? [];
+  $('folder-warnings').hidden = warnings.length === 0;
+  $('folder-warnings').replaceChildren(...warnings.map((warning) => stanene.node('li', '', warning)));
+  document.querySelector('[data-step="profile-folder"] .guide').hidden = true;
+  $('folder-lead').hidden = true;
+  $('folder-zone').hidden = true;
+  $('folder-choose').hidden = true;
+  $('folder-skip').hidden = true;
+  $('folder-continue').hidden = false;
 };
 
 const status = (text) => {
@@ -390,6 +436,7 @@ const showImport = (state) => {
 stanene.listen((message) => {
   if (message.import) return showImport(message.import);
   if (message.safari) return showSafari(message.safari);
+  if (message.profileFolder) return showProfileFolder(message.profileFolder);
   const { defaultBrowser, savesPasswords, usageQuestion } = message;
   // Only a CEF built with the password patches saves them.
   passwordsCome = Boolean(savesPasswords);

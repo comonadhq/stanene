@@ -38,6 +38,7 @@ pub mod extensions;
 pub mod firefox;
 pub mod history;
 pub mod plan;
+pub mod profile_folder;
 pub mod safari;
 
 /// How much of a title is worth keeping.
@@ -298,6 +299,14 @@ pub const SAFARI: Browser = Browser {
     is_firefox: false,
 };
 
+pub const PROFILE_FOLDER: Browser = Browser {
+    key: "profile-folder",
+    name: "Profile Folder",
+    dir: "",
+    is_arc: false,
+    is_firefox: false,
+};
+
 impl Browser {
     /// The app's name in an Applications folder.
     fn app(&self) -> &'static str {
@@ -332,6 +341,7 @@ impl Browser {
             "waterfox" => "Waterfox.app",
             "floorp" => "Floorp.app",
             "mullvad" => "Mullvad Browser.app",
+            "profile-folder" => "",
             _ => "Zen.app",
         }
     }
@@ -341,6 +351,9 @@ impl Browser {
     /// Applications folder, or its icon cannot be read: the name will do.
     /// It runs two of macOS's tools, so not on the main thread.
     pub fn icon(&self) -> Option<String> {
+        if self.app().is_empty() {
+            return None;
+        }
         use base64::Engine as _;
         let home = crate::brand::home();
         // Safari is part of macOS, and lives in its cryptex rather than in
@@ -447,7 +460,7 @@ pub struct Source {
 impl Source {
     /// Safari: offered, but read from a file the user picks, never from here.
     pub fn is_guided(&self) -> bool {
-        self.browser == SAFARI
+        self.browser == SAFARI || self.browser == PROFILE_FOLDER
     }
 
     /// What the onboarding page gets. The id is all it sends back, except
@@ -678,11 +691,25 @@ pub fn safari_source() -> Source {
     }
 }
 
+pub fn profile_folder_source() -> Source {
+    Source {
+        id: PROFILE_FOLDER.key.into(),
+        browser: PROFILE_FOLDER,
+        profile: PROFILE_FOLDER.name.into(),
+        dir: PathBuf::new(),
+        bookmarks: 0,
+        history: false,
+        extensions: 0,
+        spaces: 0,
+    }
+}
+
 /// Every browser profile on this Mac with something to bring, and Safari.
 pub fn scan() -> Vec<Source> {
     let mut sources = support_dir().map_or_else(Vec::new, |support| scan_in(&support));
     if cfg!(target_os = "macos") {
         sources.push(safari_source());
+        sources.push(profile_folder_source());
     }
     sources
 }

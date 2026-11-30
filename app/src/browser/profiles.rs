@@ -37,8 +37,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The profile the Agents space keeps its sign-ins in (see `agent.rs`). Its
 /// folder is not `profile-` and a name, as every other profile's is, so no
 /// space of the person's can share it, whatever they call their profiles.
-pub(super) const AGENTS: &str = "\u{0}agents";
-const AGENTS_FOLDER: &str = "agents-profile";
+pub(crate) const AGENTS: &str = "\u{0}agents";
+pub(crate) const AGENTS_FOLDER: &str = "agents-profile";
 
 /// A profile's folder name, from its name. It goes in a path, and the name may
 /// come from another browser's files, so anything but letters and digits goes.
