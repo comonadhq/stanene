@@ -20,7 +20,6 @@ BASE_PINS = {
 
 class CefBumpClassificationTests(unittest.TestCase):
     def test_ignores_odd_chrome_159_and_flags_158_chrome_gap(self):
-        # Saved 2026-11-24 sample: Chrome shipped 159.0.8154.34 and 158.0.8127.90 together.
         ts = "2026-11-24T18:32:00Z"
         now = datetime.datetime(2026, 11, 29, 18, 0, tzinfo=datetime.UTC)
         actions = cef_bump.classify(

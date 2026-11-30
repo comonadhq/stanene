@@ -49,6 +49,7 @@ EXPECTED_LICENSE_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af8
 EXPECTED_SOURCE_URL = "https://github.com/vahaah/stanene"
 EXPECTED_CREDIT_ALLOWLIST_COUNT = 3
 ASCII_RUN_RE = re.compile(r"[a-z]+")
+CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
 SKIP_DIRS = {".git", "target", "vendor", "node_modules", ".astro", "dist", "__pycache__"}
 USES_RE = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)(?:\s*(#.*))?$")
 HEX40_USES_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
@@ -79,6 +80,7 @@ def scan_text_hashed(
     manifest: dict[str, Any] = HASH_MANIFEST,
     *,
     include_tree_only: bool = True,
+    split_camel_case: bool = False,
     memo: dict[str, str] | None = None,
 ) -> list[tuple[int, str]]:
     """Scan text against hashed word windows. Returns [(char_offset, sha256)]."""
@@ -92,7 +94,8 @@ def scan_text_hashed(
 
     lengths = sorted(set(by_len_any) | set(by_len_start))
     cache = memo if memo is not None else {}
-    lower = text.lower()
+    prepared = CAMEL_SPLIT_RE.sub(" ", text) if split_camel_case else text
+    lower = prepared.lower()
     hits: list[tuple[int, str]] = []
 
     for match in ASCII_RUN_RE.finditer(lower):
@@ -128,17 +131,22 @@ def scan_binary_bytes(
     data: bytes,
     manifest: dict[str, Any] = HASH_MANIFEST,
     *,
+    split_camel_case: bool = False,
     memo: dict[str, str] | None = None,
 ) -> list[tuple[int, str]]:
     """Scan ASCII, UTF-16BE, and UTF-16LE decoded views of binary bytes."""
     hits: list[tuple[int, str]] = []
-    hits.extend(scan_text_hashed(data.decode("latin-1"), manifest, memo=memo))
+    hits.extend(
+        scan_text_hashed(data.decode("latin-1"), manifest, split_camel_case=split_camel_case, memo=memo)
+    )
     if len(data) >= 4:
         for encoding in ("utf-16-be", "utf-16-le"):
             for offset in (0, 1):
                 chunk = data[offset : len(data) - ((len(data) - offset) % 2)]
                 decoded = chunk.decode(encoding, errors="ignore")
-                hits.extend(scan_text_hashed(decoded, manifest, memo=memo))
+                hits.extend(
+                    scan_text_hashed(decoded, manifest, split_camel_case=split_camel_case, memo=memo)
+                )
     return hits
 
 

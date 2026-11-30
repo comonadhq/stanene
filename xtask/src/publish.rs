@@ -38,7 +38,6 @@ fn git(root: &Path, args: &[&str]) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The Zed revision `pins.json` pins.
 fn pinned_zed_revision(pins_json: &str) -> Option<String> {
     let parsed: serde_json::Value = serde_json::from_str(pins_json).ok()?;
     let rev = parsed.get("zed_rev")?.as_str()?.trim();

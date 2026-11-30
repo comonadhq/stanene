@@ -1144,19 +1144,11 @@ def check_brand_identity(ctx):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import name_gate
 
-    for flag in ("-a", "-el"):
-        proc = subprocess.run(
-            ["strings", flag, str(ctx.app.executable)],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=30,
-            check=True,
-        )
-        hits = name_gate.scan_text_hashed(proc.stdout)
-        if hits:
-            raise Failed(f"strings {flag} on executable found {len(hits)} banned match(es)")
-    return f"{bundle.name}, mcp={server_info['name']}, strings=0"
+    raw_exe = ctx.app.executable.read_bytes()
+    hits = name_gate.scan_binary_bytes(raw_exe, split_camel_case=True)
+    if hits:
+        raise Failed(f"binary scan on executable found {len(hits)} banned match(es)")
+    return f"{bundle.name}, mcp={server_info['name']}, binary=0"
 
 
 @check("webdriver", "navigator.webdriver stays false")

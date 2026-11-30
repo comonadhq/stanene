@@ -36,10 +36,8 @@ class CiChangesTests(unittest.TestCase):
         if not ci_yml.is_file():
             self.skipTest("ci.yml not created yet")
         text = ci_yml.read_text(encoding="utf-8")
-        # Workflow trigger must not filter paths.
         on_section = text.split("\njobs:", 1)[0]
         self.assertNotRegex(on_section, r"^\s+paths(-ignore)?:", "ci.yml trigger must have no path filter")
-        # Extract name-gate job block and verify it has no `if:` condition.
         match = re.search(r"^  name-gate:\n((?:    .*\n|\n)+)", text, re.MULTILINE)
         self.assertIsNotNone(match, "ci.yml must define a name-gate job")
         job_block = match.group(1)

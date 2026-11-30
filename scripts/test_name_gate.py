@@ -118,6 +118,14 @@ class NameGateTests(unittest.TestCase):
             bad.write_text(json.dumps({"version": 1, "entries": [], "tree_only_entries": []}), encoding="utf-8")
             self.assertEqual(name_gate.main(["--manifest", str(bad)]), 1)
 
+    def test_camel_split_avoids_rodata_concat_false_positives_and_catches_real_names(self):
+        manifest = _synthetic_manifest("zqxvt")
+        rodata = "TryFromIntErrzqxVtLength HuffmanErrzqxVtStream InvalidColzqxVtDepth"
+        self.assertEqual(name_gate.scan_text_hashed(rodata, manifest, split_camel_case=True), [])
+        for leaked in ("ZqxvtBrowser", "zqxvt_browser", "ZQXVT_DEV", "myzqxvtapp"):
+            hits = name_gate.scan_text_hashed(leaked, manifest, split_camel_case=True)
+            self.assertEqual(len(hits), 1, leaked)
+
 
 if __name__ == "__main__":
     unittest.main()
