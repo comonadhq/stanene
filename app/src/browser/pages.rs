@@ -273,19 +273,19 @@ fn on_page_request(request: &Value, cx: &mut App) {
         ("dev", "command") if crate::dev::var_os("STANENE_DEV_COMMANDS").is_some() => {
             run_command(request["name"].as_str().unwrap_or_default(), cx)
         }
-        // A tab in the window in front, with no page having to be clicked.
+        // A tab in the frontmost saved window, never a private one.
         ("dev", "open") if crate::dev::var_os("STANENE_DEV_COMMANDS").is_some() => {
             let url = request["url"].as_str().unwrap_or_default().to_string();
-            if let Some(handle) = front_window(cx) {
+            if let Some(handle) = frontmost_window(cx) {
                 handle
                     .update(cx, |this, window, cx| this.open_tab(url, window, cx))
                     .ok();
             }
         }
-        // The tab a launch after a crash brought back asleep, woken as a
-        // click on it would.
+        // Wake sleeping tabs in every window restored after a crash.
         ("dev", "wake") if crate::dev::var_os("STANENE_DEV_COMMANDS").is_some() => {
-            if let Some(handle) = front_window(cx) {
+            let browsers = cx.windows().into_iter();
+            for handle in browsers.filter_map(|window| window.downcast::<BrowserWindow>()) {
                 handle
                     .update(cx, |this, window, cx| this.wake_asleep_tab(window, cx))
                     .ok();

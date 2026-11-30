@@ -321,6 +321,8 @@ class Inputs(unittest.TestCase):
     def test_the_cef_major_comes_from_the_lockfile(self):
         lock = 'name = "cef"\nversion = "156.3.0+156.0.15"\n'
         self.assertEqual(smoke.cargo_cef_major(lock), 156)
+        skewed = 'name = "cef"\nversion = "148.0.0+147.0.10"\n'
+        self.assertEqual(smoke.cargo_cef_major(skewed), 147)
         self.assertEqual(smoke.cargo_cef_major('name = "other"\n'), None)
 
     def test_only_web_pages_count_as_pages(self):
