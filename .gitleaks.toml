@@ -1,0 +1,4 @@
+title = "Stanene gitleaks configuration"
+
+[extend]
+useDefault = true

@@ -235,7 +235,8 @@ pub(super) fn check_zip(zip: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use rsa::{pkcs8::EncodePublicKey as _, traits::SignatureScheme as _, Pkcs1v15Sign};
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
 
     use super::*;
 
@@ -258,30 +259,70 @@ mod tests {
     }
 
     struct Publisher {
-        private: rsa::RsaPrivateKey,
+        private_pem: Vec<u8>,
         public_key: Vec<u8>,
     }
 
     impl Publisher {
         fn new(bits: usize) -> Self {
-            let private = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), bits).unwrap();
-            let public_key = private
-                .to_public_key()
-                .to_public_key_der()
+            let gen = Command::new("openssl")
+                .args(["genrsa", &bits.to_string()])
+                .output()
+                .expect("openssl genrsa");
+            assert!(gen.status.success(), "openssl genrsa failed");
+            let private_pem = gen.stdout;
+
+            let mut pub_cmd = Command::new("openssl")
+                .args(["rsa", "-pubout", "-outform", "DER"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("openssl rsa");
+            pub_cmd
+                .stdin
+                .as_mut()
                 .unwrap()
-                .into_vec();
+                .write_all(&private_pem)
+                .unwrap();
+            let pub_out = pub_cmd.wait_with_output().unwrap();
+            assert!(pub_out.status.success(), "openssl rsa -pubout failed");
             Self {
-                private,
-                public_key,
+                private_pem,
+                public_key: pub_out.stdout,
             }
+        }
+
+        fn sign(&self, message: &[u8]) -> Vec<u8> {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let key_path =
+                std::env::temp_dir().join(format!("stanene-crx-key-{}-{n}.pem", std::process::id()));
+            std::fs::write(&key_path, &self.private_pem).unwrap();
+            let mut cmd = Command::new("openssl")
+                .args(["dgst", "-sha256", "-sign"])
+                .arg(&key_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("openssl dgst");
+            cmd.stdin.as_mut().unwrap().write_all(message).unwrap();
+            let out = cmd.wait_with_output().unwrap();
+            let _ = std::fs::remove_file(&key_path);
+            assert!(
+                out.status.success(),
+                "openssl dgst failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out.stdout
         }
 
         fn id(&self) -> String {
             id_of_key(&self.public_key)
         }
 
-        /// A package as the Web Store builds one: a signed header naming the
-        /// extension, and a proof over that and the archive.
         fn package(&self, archive: &[u8]) -> Vec<u8> {
             let crx_id = &Sha256::digest(&self.public_key)[..16];
             let signed = field(1, crx_id);
@@ -292,13 +333,7 @@ mod tests {
                 archive,
             ]
             .concat();
-            let signature = Pkcs1v15Sign::new::<Sha256>()
-                .sign(
-                    None::<&mut rand::rngs::ThreadRng>,
-                    &self.private,
-                    &Sha256::digest(&message),
-                )
-                .unwrap();
+            let signature = self.sign(&message);
             let proof = [field(1, &self.public_key), field(2, &signature)].concat();
             let header = [field(2, &proof), field(10000, &signed)].concat();
             let mut crx = b"Cr24".to_vec();
@@ -363,13 +398,7 @@ mod tests {
             forged_archive,
         ]
         .concat();
-        let signature = Pkcs1v15Sign::new::<Sha256>()
-            .sign(
-                None::<&mut rand::rngs::ThreadRng>,
-                &forger.private,
-                &Sha256::digest(&message),
-            )
-            .unwrap();
+        let signature = forger.sign(&message);
         let proof = [field(1, &real.public_key), field(2, &signature)].concat();
         let header = [field(2, &proof), field(10000, &signed)].concat();
         let mut crx = b"Cr24".to_vec();
