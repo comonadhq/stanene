@@ -186,10 +186,14 @@ fn open(start: Start, cx: &mut App) {
                     ephemeral: private.is_some(),
                     ephemeral_store: private.clone(),
                     profile: profile.as_deref().and_then(super::profiles::folder),
-                    context_menu: Some(match private {
-                        Some(_) => super::page_ui::private_context_menu,
-                        None => super::page_ui::context_menu,
-                    }),
+                    context_menu: Some(
+                        if private.is_some() || profile.as_deref() == Some(super::profiles::AGENTS)
+                        {
+                            super::page_ui::private_context_menu
+                        } else {
+                            super::page_ui::context_menu
+                        },
+                    ),
                     corner_radius: PAGE_RADIUS,
                     ..BrowserWindow::page_options(&url)
                 };

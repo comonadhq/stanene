@@ -137,6 +137,7 @@ pub(crate) struct PageState {
     download_dir: PathBuf,
     /// Whether the page lives in an ephemeral request context.
     private: bool,
+    profile: Option<String>,
     /// Whether anything shows [`PageRequest`]s for this page. For one that
     /// has nothing to show them in, they stay with CEF: taken here, a dialog
     /// would hold the page forever. Read from CEF's IO thread too, which is
@@ -162,6 +163,7 @@ impl PageState {
         context_menu: Option<ContextMenuBuilder>,
         download_dir: PathBuf,
         private: bool,
+        profile: Option<String>,
         answers_requests: bool,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -173,6 +175,7 @@ impl PageState {
             find: Cell::new(FindResult::default()),
             download_dir,
             private,
+            profile,
             answers_requests,
             save_as: RefCell::new(None),
             navigating: RefCell::new(String::new()),
@@ -790,6 +793,7 @@ fn context_target(params: &ContextMenuParams) -> ContextTarget {
         suggestions: super::handlers::strings(&suggestions),
         x: params.xcoord(),
         y: params.ycoord(),
+        profile: None,
     }
 }
 
@@ -837,7 +841,8 @@ wrap_context_menu_handler! {
             else {
                 return;
             };
-            let target = context_target(params);
+            let mut target = context_target(params);
+            target.profile = self.page.profile.clone();
             // The application's, called from inside CEF, where a panic
             // cannot unwind. Without its menu, the page gets Chromium's.
             let Some(entries) = crate::panics::guard("the context menu", || build(&target)) else {

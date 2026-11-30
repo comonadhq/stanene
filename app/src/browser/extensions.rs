@@ -1114,7 +1114,8 @@ impl Hub {
         for (_, call, _) in held {
             self.reply(extension, &call.id, Err(windows::NOT_YET.into()), cx);
         }
-        update_menus(|menus| menus.remove_all(extension));
+        let profile = self.menu_profile();
+        update_menus(profile, |menus| menus.remove_all(extension));
         self.active_tabs.remove(extension);
         self.badges.retain(|(owner, _), _| owner != extension);
         self.popup_pages.retain(|(owner, _), _| owner != extension);
@@ -1249,6 +1250,10 @@ impl Hub {
         self.extension(extension)
             .map(|extension| extension.info.access.clone())
             .unwrap_or_default()
+    }
+
+    pub(super) fn menu_profile(&self) -> Option<String> {
+        self.profile.as_deref().map(super::profiles::folder_name)
     }
 
     /// The tabs activeTab lets an extension see right now.
@@ -1534,22 +1539,26 @@ impl Hub {
                     .extension(extension)
                     .map(|extension| extension.info.name.clone())
                     .unwrap_or_default();
-                update_menus(|menus| menus.create(extension, &name, first))?;
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.create(extension, &name, first))?;
                 done(Value::Null)
             }
             "contextMenus.update" => {
                 needs("contextMenus")?;
-                update_menus(|menus| menus.update(extension, first, second))?;
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.update(extension, first, second))?;
                 done(Value::Null)
             }
             "contextMenus.remove" => {
                 needs("contextMenus")?;
-                update_menus(|menus| menus.remove(extension, first));
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.remove(extension, first));
                 done(Value::Null)
             }
             "contextMenus.removeAll" => {
                 needs("contextMenus")?;
-                update_menus(|menus| menus.remove_all(extension));
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.remove_all(extension));
                 done(Value::Null)
             }
             "identity.launchWebAuthFlow" => {

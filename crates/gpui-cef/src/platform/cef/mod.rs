@@ -555,6 +555,7 @@ pub(crate) struct PopupTemplate {
     reserved_shortcuts: Vec<gpui::Keystroke>,
     corner_radius: f32,
     private: bool,
+    profile: Option<String>,
     answers_requests: bool,
 }
 
@@ -594,6 +595,9 @@ impl PopupSeed {
         }
         let media = media::MediaState::new(shared.clone());
         let private = template.as_ref().is_some_and(|template| template.private);
+        let profile = template
+            .as_ref()
+            .and_then(|template| template.profile.clone());
         let answers_requests = template
             .as_ref()
             .is_some_and(|template| template.answers_requests);
@@ -602,6 +606,7 @@ impl PopupSeed {
             context_menu,
             download_dir(),
             private,
+            profile,
             answers_requests,
         );
         let handoff = Handoff {
@@ -804,11 +809,17 @@ impl Webview {
 
         shared.set_message_source(options.message_source.clone());
         let media = media::MediaState::new(shared.clone());
+        let profile_name = options
+            .profile
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
         let page = page::PageState::new(
             shared.clone(),
             options.context_menu,
             download_dir(),
             options.ephemeral,
+            profile_name.clone(),
             options.answers_requests,
         );
         page.allow_navigation(&options.url);
@@ -817,6 +828,7 @@ impl Webview {
             reserved_shortcuts: shared.reserved_shortcuts(),
             corner_radius: options.corner_radius,
             private: options.ephemeral,
+            profile: profile_name,
             answers_requests: options.answers_requests,
         });
         let mut client =
@@ -901,11 +913,17 @@ impl Webview {
         );
         shared.set_load_state(true, false, false);
         let media = media::MediaState::new(shared.clone());
+        let profile_name = options
+            .profile
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
         let page_state = page::PageState::new(
             shared.clone(),
             options.context_menu,
             download_dir(),
             options.ephemeral,
+            profile_name,
             options.answers_requests,
         );
         Some(Self::finish(

@@ -1,6 +1,6 @@
 //! Extension items in the page's right-click menu, and keyboard shortcuts.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap};
 
 use gpui::{App, Context, Keystroke};
 use gpui_cef::{ContextTarget, MenuEntry, MAX_MENU_COMMAND};
@@ -22,29 +22,39 @@ const FIRST_COMMAND: u32 = 1000;
 thread_local! {
     /// Here rather than in the hub because a menu is built from a plain
     /// function, on the main thread, while CEF waits.
-    static MENUS: RefCell<Menus> = RefCell::default();
-    /// What the numbers of the last menu shown stand for.
-    static SHOWN: RefCell<Vec<Choice>> = const { RefCell::new(Vec::new()) };
+    static MENUS: RefCell<HashMap<Option<String>, Menus>> = RefCell::new(HashMap::new());
+    /// What the numbers of the last menu shown stand for, and which profile built it.
+    static SHOWN: RefCell<(Option<String>, Vec<Choice>)> = const { RefCell::new((None, Vec::new())) };
 }
 
-pub(super) fn update_menus<T>(change: impl FnOnce(&mut Menus) -> T) -> T {
-    MENUS.with(|menus| change(&mut menus.borrow_mut()))
+pub(super) fn update_menus<T>(profile: Option<String>, change: impl FnOnce(&mut Menus) -> T) -> T {
+    MENUS.with(|menus| change(menus.borrow_mut().entry(profile).or_default()))
 }
 
 /// The rows extensions add to a right-click menu.
 pub(in crate::browser) fn context_menu_items(target: &ContextTarget) -> Vec<MenuEntry> {
+    let profile = target.profile.clone();
     let (entries, choices) = MENUS.with(|menus| {
         menus
             .borrow()
-            .build(target, FIRST_COMMAND, MAX_MENU_COMMAND)
+            .get(&profile)
+            .map(|menus| menus.build(target, FIRST_COMMAND, MAX_MENU_COMMAND))
+            .unwrap_or_default()
     });
-    SHOWN.with(|shown| *shown.borrow_mut() = choices);
+    SHOWN.with(|shown| *shown.borrow_mut() = (profile, choices));
     entries
 }
 
-fn shown(command: u32) -> Option<Choice> {
+fn shown(command: u32) -> Option<(Option<String>, Choice)> {
     let index = command.checked_sub(FIRST_COMMAND)? as usize;
-    SHOWN.with(|shown| shown.borrow().get(index).cloned())
+    SHOWN.with(|shown| {
+        let shown = shown.borrow();
+        shown
+            .1
+            .get(index)
+            .cloned()
+            .map(|choice| (shown.0.clone(), choice))
+    })
 }
 
 /// Which manifest shortcuts take effect. The browser's own always win, then
@@ -142,8 +152,18 @@ impl Hub {
         );
     }
 
-    fn on_menu_chosen(&mut self, choice: Choice, target: &ContextTarget, cx: &mut App) {
-        let Some(info) = update_menus(|menus| menus.choose(&choice, target)) else {
+    fn on_menu_chosen(
+        &mut self,
+        profile: Option<String>,
+        choice: Choice,
+        target: &ContextTarget,
+        cx: &mut App,
+    ) {
+        let own = self.menu_profile();
+        if profile != own || self.extension(&choice.extension).is_none() {
+            return;
+        }
+        let Some(info) = update_menus(own, |menus| menus.choose(&choice, target)) else {
             return;
         };
         self.grant_active_tab(&choice.extension, cx);
@@ -166,14 +186,19 @@ impl BrowserWindow {
         target: &ContextTarget,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(choice) = shown(command) else {
+        if self.is_private() || self.is_agent() {
+            return false;
+        }
+        let Some((profile, choice)) = shown(command) else {
             return false;
         };
         if let Some(hub) = self.space_hub(cx) {
             let target = target.clone();
             // After this update: the hub reaches back into this window.
             cx.defer(move |cx| {
-                hub.update(cx, |hub, cx| hub.on_menu_chosen(choice, &target, cx));
+                hub.update(cx, |hub, cx| {
+                    hub.on_menu_chosen(profile, choice, &target, cx)
+                });
             });
         }
         true
@@ -225,9 +250,57 @@ mod tests {
     #[test]
     fn a_number_from_a_menu_finds_its_item_or_nothing() {
         SHOWN.with(|shown| {
-            *shown.borrow_mut() = Vec::new();
+            *shown.borrow_mut() = (None, Vec::new());
         });
         assert_eq!(shown(FIRST_COMMAND), None);
         assert_eq!(shown(5), None);
+    }
+
+    #[test]
+    fn context_menus_stay_isolated_per_profile() {
+        MENUS.with(|menus| menus.borrow_mut().clear());
+        update_menus(None, |menus| {
+            menus
+                .create(
+                    "ext-main",
+                    "Main Ext",
+                    &json!({ "id": "m1", "title": "Main Item" }),
+                )
+                .unwrap();
+        });
+        update_menus(Some("profile-work".into()), |menus| {
+            menus
+                .create(
+                    "ext-work",
+                    "Work Ext",
+                    &json!({ "id": "w1", "title": "Work Item" }),
+                )
+                .unwrap();
+        });
+        let main_target = ContextTarget {
+            page_url: "https://example.com/".into(),
+            ..Default::default()
+        };
+        let work_target = ContextTarget {
+            page_url: "https://example.com/".into(),
+            profile: Some("profile-work".into()),
+            ..Default::default()
+        };
+        let other_target = ContextTarget {
+            page_url: "https://example.com/".into(),
+            profile: Some("profile-personal".into()),
+            ..Default::default()
+        };
+        let main_entries = context_menu_items(&main_target);
+        assert_eq!(main_entries.len(), 1);
+        assert_eq!(shown(FIRST_COMMAND).unwrap().0, None);
+        let work_entries = context_menu_items(&work_target);
+        assert_eq!(work_entries.len(), 1);
+        assert_eq!(
+            shown(FIRST_COMMAND).unwrap().0.as_deref(),
+            Some("profile-work")
+        );
+        assert!(context_menu_items(&other_target).is_empty());
+        MENUS.with(|menus| menus.borrow_mut().clear());
     }
 }

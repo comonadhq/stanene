@@ -1589,7 +1589,7 @@ impl BrowserWindow {
             ephemeral: self.is_private(),
             ephemeral_store: self.links.private.clone(),
             profile: profile.and_then(profiles::folder),
-            context_menu: Some(if self.is_private() {
+            context_menu: Some(if self.is_private() || self.is_agent() {
                 page_ui::private_context_menu
             } else {
                 page_ui::context_menu
