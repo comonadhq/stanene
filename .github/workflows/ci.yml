@@ -79,7 +79,7 @@ jobs:
         run: python3 -I -m unittest discover -s scripts -p 'test_*.py'
       - name: Run ruff on fork Python scripts
         run: >-
-          uvx ruff check
+          uvx ruff==0.17.6 check
           scripts/name_gate.py scripts/test_name_gate.py
           scripts/ci_changes.py scripts/test_ci_changes.py
           scripts/check_pins.py scripts/test_check_pins.py
@@ -100,7 +100,7 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $tmp/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
           "$tmp/actionlint"
-          uvx zizmor .github/workflows
+          uvx zizmor==1.33.1 .github/workflows
       - name: Run gitleaks
         run: |
           set -euo pipefail
@@ -115,7 +115,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr >/dev/null
           python3 -I - <<'PY'
-          import pathlib, subprocess, sys
+          import subprocess, sys
           sys.path.insert(0, "scripts")
           import name_gate
           for rel in ("xtask/dmg/background.tiff", "website/public/og.png"):
@@ -125,6 +125,8 @@ jobs:
                   capture_output=True,
                   text=True,
               ).stdout
+              if "stanene" not in out.lower():
+                  raise SystemExit(f"OCR positive control failed: expected 'stanene' in {rel}, got {out!r}")
               hits = name_gate.scan_text_hashed(out)
               if hits:
                   raise SystemExit(f"OCR found {len(hits)} banned match(es) in {rel}")
@@ -143,16 +145,16 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor/zed
-          key: zed-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
       - name: Vendor gpui
         if: steps.zed-cache.outputs.cache-hit != 'true'
         run: bash scripts/vendor-gpui.sh
       - name: Save vendored Zed cache
-        if: always() && steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
+        if: steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor/zed
-          key: zed-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
       - name: Check Rust formatting
         run: cargo fmt --check
       - name: Run cargo-deny over workspace and vendored Zed
@@ -200,6 +202,7 @@ jobs:
           import json
           pins = json.load(open("pins.json", encoding="utf-8"))
           print(f"cef_version={pins['cef_version']}")
+          print(f"chromium_version={pins['chromium_version']}")
           print(f"zed_rev={pins['zed_rev']}")
           PY
       - name: Restore vendored Zed cache
@@ -207,16 +210,16 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor/zed
-          key: zed-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
       - name: Vendor gpui
         if: steps.zed-cache.outputs.cache-hit != 'true'
         run: bash scripts/vendor-gpui.sh
       - name: Save vendored Zed cache
-        if: always() && steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
+        if: steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor/zed
-          key: zed-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
       - name: Restore CEF distribution cache
         id: cef-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -235,8 +238,43 @@ jobs:
           command -v ninja >/dev/null || brew install ninja
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Verify CEF distribution integrity
+        id: cef-ready
+        env:
+          CEF_VERSION: ${{ steps.pins.outputs.cef_version }}
+          CHROMIUM_VERSION: ${{ steps.pins.outputs.chromium_version }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os, pathlib
+          cef_ver = os.environ["CEF_VERSION"]
+          chr_ver = os.environ["CHROMIUM_VERSION"]
+          cef_dir = pathlib.Path.home() / ".local/share/cef" / cef_ver
+          matches = list(cef_dir.glob("cef_macos_*/archive.json"))
+          if not matches:
+              raise SystemExit(f"missing CEF archive.json under {cef_dir}")
+          arch_file = matches[0]
+          meta = json.loads(arch_file.read_text(encoding="utf-8"))
+          name = meta.get("name", "")
+          sha1 = meta.get("sha1", "")
+          if cef_ver not in name or chr_ver not in name:
+              raise SystemExit(f"CEF archive.json mismatch: {name!r} vs {cef_ver} / {chr_ver}")
+          framework = arch_file.parent / "Chromium Embedded Framework.framework"
+          if not framework.is_dir():
+              raise SystemExit(f"missing CEF framework at {framework}")
+          tarball = cef_dir / name
+          if tarball.is_file():
+              h = hashlib.sha1()
+              with tarball.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      h.update(chunk)
+              actual = h.hexdigest()
+              if actual != sha1:
+                  raise SystemExit(f"CEF archive SHA-1 mismatch: {actual} != {sha1}")
+          print(f"CEF verified: {name} (sha1={sha1})")
+          PY
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Save CEF distribution cache
-        if: always() && steps.cef-cache.outputs.cache-hit != 'true' && hashFiles('~/.local/share/cef/**') != ''
+        if: steps.cef-cache.outputs.cache-hit != 'true' && steps.cef-ready.outputs.ready == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.local/share/cef
@@ -249,13 +287,19 @@ jobs:
         run: cargo doc -p gpui-cef --no-deps --locked
       - name: Build dev bundle
         run: cargo run -p xtask --locked
+      - name: Smoke test dev bundle
+        run: python3 scripts/smoke_test.py --bundle target/bundle/stanene-browser.app --out smoke-out/dev
+      - name: Build release bundle
+        if: needs.changes.outputs.run_release_smoke == 'true'
+        run: cargo run -p xtask --locked -- release
+      - name: Smoke test release bundle
+        if: needs.changes.outputs.run_release_smoke == 'true'
+        run: python3 scripts/smoke_test.py --bundle "target/release-bundle/Stanene Browser.app" --out smoke-out/release
       - name: Measure disk usage
         if: always()
         run: |
           df -h
           du -sh target "$HOME/.local/share/cef" vendor 2>/dev/null || true
-      - name: Smoke test dev bundle
-        run: python3 scripts/smoke_test.py --out smoke-out
       - name: Upload smoke logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

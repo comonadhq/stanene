@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       target_rev:
-        description: Optional Zed git commit SHA to test
+        description: Optional 40-char Zed git commit SHA to test
         type: string
         default: ""
       dry_run:
-        description: Test patch apply without opening PRs or issues
+        description: Test patch apply without pushing branches or opening PRs
         type: boolean
         default: true
 
@@ -27,21 +27,34 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       issues: write
       pull-requests: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Mint bot App token
+        id: app-token
+        if: vars.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Run Zed gpui bump check
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           TARGET_REV: ${{ inputs.target_rev }}
           DRY_RUN: ${{ inputs.dry_run }}
+          EVENT_NAME: ${{ github.event_name }}
+          HAS_APP_TOKEN: ${{ steps.app-token.outputs.token != '' }}
         run: |
           set -euo pipefail
           args=()
@@ -49,6 +62,8 @@ jobs:
             args+=(--target-rev "$TARGET_REV")
           fi
           if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          elif [[ "$EVENT_NAME" == "schedule" && "$HAS_APP_TOKEN" != "true" ]]; then
             args+=(--dry-run)
           fi
           python3 -I scripts/zed_bump.py "${args[@]}"
