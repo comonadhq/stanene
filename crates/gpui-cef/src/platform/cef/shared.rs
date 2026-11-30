@@ -606,6 +606,10 @@ impl Shared {
         self.allow_history_navigation.set(true);
     }
 
+    pub(crate) fn clear_history_navigation(&self) {
+        self.allow_history_navigation.set(false);
+    }
+
     pub(crate) fn take_history_navigation(&self) -> bool {
         self.allow_history_navigation.replace(false)
     }
@@ -623,8 +627,9 @@ impl Shared {
             } else {
                 browser.go_back();
             }
+            return true;
         }
-        true
+        false
     }
 
     /// Windowed mode: gives up CEF's view, for good.
@@ -1286,6 +1291,18 @@ mod tests {
         assert!(!shared.take_history_navigation());
         shared.allow_history_navigation();
         assert!(shared.take_history_navigation());
+        assert!(!shared.take_history_navigation());
+    }
+
+    #[test]
+    fn no_op_history_navigation_does_not_arm_allowance() {
+        let shared = Shared::new("https://example.com/".into());
+        assert!(!shared.navigate_history(false));
+        assert!(!shared.navigate_history(true));
+        assert!(!shared.take_history_navigation());
+
+        shared.allow_history_navigation();
+        shared.clear_history_navigation();
         assert!(!shared.take_history_navigation());
     }
 

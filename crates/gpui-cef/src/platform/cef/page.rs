@@ -279,7 +279,18 @@ impl PageState {
         match pending.answer {
             Answer::Dialog(callback) => match answer {
                 PageAnswer::Accept { text } => callback.cont(1, Some(&text.as_str().into())),
-                _ => callback.cont(0, None),
+                _ => {
+                    if matches!(
+                        pending.request,
+                        PageRequest::Dialog {
+                            kind: DialogKind::BeforeUnload { .. },
+                            ..
+                        }
+                    ) {
+                        self.shared.clear_history_navigation();
+                    }
+                    callback.cont(0, None);
+                }
             },
             Answer::Auth(callback) => match answer {
                 PageAnswer::Credentials { username, password } => callback.cont(
@@ -404,11 +415,12 @@ wrap_request_handler! {
             frame: Option<&mut cef::Frame>,
             request: Option<&mut Request>,
             user_gesture: ::std::os::raw::c_int,
-            _is_redirect: ::std::os::raw::c_int,
+            is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let Some(url) = request.map(|request| text(&request.url())) else {
+            let Some(request) = request else {
                 return 0;
             };
+            let url = text(&request.url());
             let is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
             let current = frame_url(frame.as_deref());
             let protected = super::protected_extension_id();
@@ -417,11 +429,12 @@ wrap_request_handler! {
             } else {
                 None
             };
-            let allow_history = if is_main {
-                self.page.shared.take_history_navigation()
-            } else {
-                false
-            };
+            let allow_history = authorize_history_navigation(
+                &self.page.shared,
+                is_main,
+                request.transition_type().get_raw(),
+                is_redirect != 0,
+            );
             if is_main && !self.page.may_go_to(&url) {
                 log::debug!("held in place: not going to {url}");
                 return 1;
@@ -858,6 +871,10 @@ wrap_context_menu_handler! {
             command_id: ::std::os::raw::c_int,
             _event_flags: EventFlags,
         ) -> ::std::os::raw::c_int {
+            if command_id == MENU_BACK || command_id == MENU_FORWARD {
+                self.page.shared.navigate_history(command_id == MENU_FORWARD);
+                return 1;
+            }
             if command_id < MENU_USER_FIRST {
                 return 0;
             }
@@ -1124,6 +1141,23 @@ fn matches_allowed_target(allowed: Option<&str>, target: &str) -> bool {
     strip_fragment(allowed).eq_ignore_ascii_case(strip_fragment(target))
 }
 
+fn is_history_transition_raw(transition_raw: u32, is_redirect: bool) -> bool {
+    !is_redirect && (transition_raw & TransitionType::FORWARD_BACK_FLAG.get_raw()) != 0
+}
+
+fn authorize_history_navigation(
+    shared: &Shared,
+    is_main: bool,
+    transition_raw: u32,
+    is_redirect: bool,
+) -> bool {
+    if is_main && is_history_transition_raw(transition_raw, is_redirect) {
+        shared.take_history_navigation()
+    } else {
+        false
+    }
+}
+
 fn may_browse_restricted(
     protected_ext_id: Option<&str>,
     current_frame_url: &str,
@@ -1279,5 +1313,25 @@ mod tests {
             true,
             "https://rust-lang.org/"
         ));
+    }
+
+    #[test]
+    fn history_authorization_requires_main_frame_non_redirect_history_transition() {
+        let shared = Shared::new("https://example.com/".into());
+        let link = TransitionType::LINK.get_raw();
+        let history = link | TransitionType::FORWARD_BACK_FLAG.get_raw();
+
+        shared.allow_history_navigation();
+        assert!(!authorize_history_navigation(&shared, true, link, false));
+        assert!(!authorize_history_navigation(&shared, true, history, true));
+        assert!(!authorize_history_navigation(
+            &shared, false, history, false
+        ));
+        assert!(authorize_history_navigation(&shared, true, history, false));
+        assert!(!authorize_history_navigation(&shared, true, history, false));
+
+        shared.allow_history_navigation();
+        shared.clear_history_navigation();
+        assert!(!authorize_history_navigation(&shared, true, history, false));
     }
 }

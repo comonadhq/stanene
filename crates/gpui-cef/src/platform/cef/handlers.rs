@@ -505,6 +505,7 @@ wrap_display_handler! {
             if !frame.is_some_and(|frame| frame.is_main() != 0) {
                 return;
             }
+            self.state.shared.clear_history_navigation();
             if let Some(url) = url {
                 self.state.shared.set_url(url.to_string());
             }

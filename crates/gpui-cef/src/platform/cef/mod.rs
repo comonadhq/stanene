@@ -1083,8 +1083,9 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.load_url(url);
         }
-        self.page.allow_navigation(url);
         if let Some(frame) = self.browser.as_ref().and_then(|b| b.main_frame()) {
+            self.shared.clear_history_navigation();
+            self.page.allow_navigation(url);
             frame.load_url(Some(&url.into()));
         }
     }
@@ -1104,10 +1105,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_back();
         }
-        self.shared.allow_history_navigation();
-        if let Some(browser) = &self.browser {
-            browser.go_back();
-        }
+        self.shared.navigate_history(false);
     }
 
     /// Goes forward in history.
@@ -1115,10 +1113,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_forward();
         }
-        self.shared.allow_history_navigation();
-        if let Some(browser) = &self.browser {
-            browser.go_forward();
-        }
+        self.shared.navigate_history(true);
     }
 
     /// Which engine the page is in.
