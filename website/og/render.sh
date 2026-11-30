@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
-out="${1:-public/og.png}"
+here="$(cd "$(dirname "$0")" && pwd)"
+site_root="$(cd "$here/.." && pwd)"
+if [[ -n "${1:-}" ]]; then
+  if [[ "$1" = /* ]]; then
+    out="$1"
+  else
+    out="$PWD/$1"
+  fi
+else
+  out="$site_root/public/og.png"
+fi
 port="${STANENE_OG_PORT:-4398}"
-python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 &
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site_root" >/dev/null 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 page="http://127.0.0.1:$port/og/og.html"
-curl -s -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused "$page"
+curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused "$page"
 
 chrome="${CHROME_BIN:-}"
 if [[ -z "$chrome" ]]; then

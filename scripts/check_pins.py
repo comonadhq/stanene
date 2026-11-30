@@ -36,6 +36,8 @@ def check_pins(root: pathlib.Path = ROOT) -> list[str]:
         pins = json.loads(pins_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return [f"invalid pins.json: {exc}"]
+    if not isinstance(pins, dict):
+        return ["pins.json root must be a JSON object"]
 
     required = ("cef_crate", "cef_version", "cef_branch", "cef_commit", "chromium_version", "zed_rev")
     for field in required:

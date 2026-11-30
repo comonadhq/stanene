@@ -51,8 +51,10 @@ EXPECTED_CREDIT_ALLOWLIST_COUNT = 3
 ASCII_RUN_RE = re.compile(r"[a-z]+")
 CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
 SKIP_DIRS = {".git", "target", "vendor", "node_modules", ".astro", "dist", "__pycache__"}
-USES_RE = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)(?:\s*(#.*))?$")
+USES_RE = re.compile(r"""^\s*-?\s*uses:\s*['"]?([^\s#'"]+)['"]?(?:\s*(#.*))?$""")
 HEX40_USES_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+APP_WORKFLOWS_WRITE_RE = re.compile(r"""permission-workflows\s*:\s*['"]?write['"]?""")
+WORKFLOWS_WRITE_RE = re.compile(r"""(?:^|[{,\s])['"]?workflows['"]?\s*:\s*['"]?write['"]?""", re.MULTILINE)
 
 
 def _all_entries(manifest: dict[str, Any], *, include_tree_only: bool = True) -> list[dict[str, Any]]:
@@ -281,11 +283,9 @@ def check_workflows_security(root: pathlib.Path) -> list[str]:
             if not comment.startswith("# "):
                 errors.append(f"{rel}:{lineno}: pinned action missing version comment: {ref}")
 
-        if "create-github-app-token" in text and re.search(
-            r"permission-workflows\s*:\s*write", text
-        ):
+        if "create-github-app-token" in text and APP_WORKFLOWS_WRITE_RE.search(text):
             errors.append(f"{rel}: fork workflow requests permission-workflows: write (violates APP-1)")
-        if re.search(r"^\s*workflows\s*:\s*write", text, re.MULTILINE):
+        if WORKFLOWS_WRITE_RE.search(text):
             errors.append(f"{rel}: workflow requests workflows: write (violates APP-1)")
 
     pr_assets = root / ".github/pr-assets"
@@ -307,8 +307,22 @@ def scan_tree(
     allowlisted = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         rel_dir = pathlib.Path(dirpath).relative_to(root)
+        next_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in SKIP_DIRS:
+                continue
+            d_full = pathlib.Path(dirpath) / d
+            d_rel = (rel_dir / d).as_posix() if rel_dir != pathlib.Path(".") else d
+            if scan_text_hashed(d_rel, manifest, memo=memo):
+                errors.append(f"path leak: {d_rel}")
+            if d_full.is_symlink():
+                target = os.readlink(d_full)
+                if scan_text_hashed(target, manifest, memo=memo):
+                    errors.append(f"symlink leak: {d_rel} -> {target}")
+                continue
+            next_dirs.append(d)
+        dirnames[:] = next_dirs
         for name in sorted(filenames):
             full = pathlib.Path(dirpath) / name
             rel = (rel_dir / name).as_posix() if rel_dir != pathlib.Path(".") else name
@@ -381,13 +395,15 @@ def scan_mirror_repo(repo_dir: pathlib.Path, manifest: dict[str, Any] = HASH_MAN
             if scan_text_hashed(body, manifest, include_tree_only=True, memo=memo):
                 errors.append(f"commit {sha[:7]} message leak")
 
-        tree_lines = subprocess.run(
-            ["git", "-C", str(repo_dir), "ls-tree", "-r", sha],
+        tree_raw = subprocess.run(
+            ["git", "-C", str(repo_dir), "ls-tree", "-r", "-z", sha],
             check=True,
             capture_output=True,
             text=True,
-        ).stdout.splitlines()
-        for line in tree_lines:
+        ).stdout
+        for line in tree_raw.split("\x00"):
+            if not line:
+                continue
             header, _, rel = line.partition("\t")
             _, obj_type, blob_sha = header.split()
             if obj_type != "blob":
@@ -435,14 +451,15 @@ def scan_github_metadata(repo_slug: str, manifest: dict[str, Any] = HASH_MANIFES
     ]
     for label, endpoint in endpoints:
         raw = subprocess.run(
-            ["gh", "api", "--paginate", endpoint],
+            ["gh", "api", "--paginate", "--slurp", endpoint],
             check=True,
             capture_output=True,
             text=True,
         ).stdout
         if not raw.strip():
             continue
-        items = json.loads(raw)
+        pages = json.loads(raw)
+        items = [item for page in pages if isinstance(page, list) for item in page]
         for item in items:
             ref_id = item.get("number") or item.get("id") or "?"
             for field in ("title", "body", "name", "tag_name"):

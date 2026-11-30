@@ -31,13 +31,15 @@ def classify_paths(paths: list[str], *, force_all: bool = False) -> dict[str, bo
     run_release_smoke = False
 
     for raw in paths:
-        path = raw.strip().lstrip("./")
+        path = raw.strip()
+        while path.startswith("./"):
+            path = path[2:]
         if not path:
             continue
         if path.startswith(ALL_PREFIXES):
             return {"run_macos": True, "run_website": True, "run_release_smoke": True}
         if path.startswith(INERT_PREFIXES) or path in INERT_FILES or (
-            "/" not in path and path.endswith(".md")
+            "/" not in path and not path.startswith(".") and path.endswith(".md")
         ):
             continue
         matched = False

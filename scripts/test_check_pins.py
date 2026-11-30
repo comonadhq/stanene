@@ -75,6 +75,13 @@ class CheckPinsTests(unittest.TestCase):
             errors = check_pins.check_pins(root)
             self.assertTrue(any("ci.yml" in e for e in errors), errors)
 
+    def test_non_dict_pins_json_returns_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "pins.json").write_text("[]\n", encoding="utf-8")
+            errors = check_pins.check_pins(root)
+            self.assertTrue(any("JSON object" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()

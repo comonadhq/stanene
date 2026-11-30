@@ -159,7 +159,7 @@ def verify_patches(
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(text, encoding="utf-8")
             proc = subprocess.run(
-                ["git", "apply", "--check", str(patch_path)],
+                ["git", "apply", "--check", str(patch_path.resolve())],
                 cwd=repo,
                 check=False,
                 capture_output=True,

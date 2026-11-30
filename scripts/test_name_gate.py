@@ -1,10 +1,12 @@
 import hashlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import name_gate
@@ -125,6 +127,47 @@ class NameGateTests(unittest.TestCase):
         for leaked in ("ZqxvtBrowser", "zqxvt_browser", "ZQXVT_DEV", "myzqxvtapp"):
             hits = name_gate.scan_text_hashed(leaked, manifest, split_camel_case=True)
             self.assertEqual(len(hits), 1, leaked)
+
+    def test_workflow_security_catches_quoted_and_flow_workflows_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            wf = root / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "flow.yml").write_text(
+                "permissions: { contents: read, workflows: 'write' }\n",
+                encoding="utf-8",
+            )
+            (wf / "app.yml").write_text(
+                "steps:\n"
+                "  - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0\n"
+                "    with:\n"
+                '      permission-workflows: "write"\n',
+                encoding="utf-8",
+            )
+            errs = name_gate.check_workflows_security(root)
+            self.assertTrue(any("flow.yml" in e and "APP-1" in e for e in errs), errs)
+            self.assertTrue(any("app.yml" in e and "APP-1" in e for e in errs), errs)
+
+    def test_scan_tree_catches_directory_symlink_leaks(self):
+        manifest = _synthetic_manifest("forbidden")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            real_dir = root / "real"
+            real_dir.mkdir()
+            os.symlink("real", root / "forbidden_dir")
+            os.symlink("forbidden_target", root / "ok_link")
+            errs, _ = name_gate.scan_tree(root, manifest, enforce_fork_invariants=False)
+            self.assertTrue(any("path leak: forbidden_dir" in e for e in errs), errs)
+            self.assertTrue(any("symlink leak: ok_link -> forbidden_target" in e for e in errs), errs)
+
+    def test_scan_github_metadata_flattens_slurped_pages(self):
+        manifest = _synthetic_manifest("forbidden")
+        slurped = json.dumps([[{"number": 1, "title": "clean"}], [{"number": 2, "title": "has forbidden"}]])
+        fake_proc = subprocess.CompletedProcess(["gh"], 0, stdout=slurped, stderr="")
+        with mock.patch.object(subprocess, "run", return_value=fake_proc) as run_mock:
+            errs = name_gate.scan_github_metadata("owner/repo", manifest)
+        self.assertIn("--slurp", run_mock.call_args_list[0].args[0])
+        self.assertTrue(any("#2 title leak" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

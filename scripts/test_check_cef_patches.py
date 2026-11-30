@@ -1,3 +1,4 @@
+import os
 import pathlib
 import sys
 import tempfile
@@ -79,6 +80,32 @@ class CheckCefPatchesTests(unittest.TestCase):
             {"chrome/browser/ui/passwords/manage_passwords_ui_controller.h": source},
         )
         self.assertTrue(any("ambiguous context matches 2" in e for e in errors), errors)
+
+    def test_relative_patches_dir_applies_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            patches = root / "patches"
+            patches.mkdir()
+            (patches / "chromium-seam.patch").write_text(SAMPLE_PATCH, encoding="utf-8")
+            target = root / "tree/chromium/chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
+            target.parent.mkdir(parents=True)
+            target.write_text(
+                "class ManagePasswordsUIController {\n"
+                "  void Init();\n"
+                "  void OnPasswordSubmitted();\n"
+                "  void End();\n"
+                "};\n",
+                encoding="utf-8",
+            )
+            prev = pathlib.Path.cwd()
+            try:
+                os.chdir(root)
+                errors = check_cef_patches.verify_patches(
+                    pathlib.Path("patches"), "0" * 40, "158.0.8127.89", local_tree=pathlib.Path("tree")
+                )
+            finally:
+                os.chdir(prev)
+            self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
