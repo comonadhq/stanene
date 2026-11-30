@@ -21,8 +21,9 @@ class CiChangesTests(unittest.TestCase):
         self.assertEqual(res, {"run_macos": True, "run_website": False, "run_release_smoke": False})
 
     def test_xtask_or_lockfile_runs_release_smoke(self):
-        res = ci_changes.classify_paths(["Cargo.lock"])
-        self.assertEqual(res, {"run_macos": True, "run_website": False, "run_release_smoke": True})
+        for path in ("Cargo.lock", "pins.json", "scripts/bench_budget.py", "docs/benchmarks/budgets.json"):
+            res = ci_changes.classify_paths([path])
+            self.assertEqual(res, {"run_macos": True, "run_website": False, "run_release_smoke": True}, path)
 
     def test_unknown_path_and_workflow_changes_fail_open(self):
         for paths in (["mystery/file.txt"], [".github/workflows/ci.yml"], ["./.github/workflows/ci.yml"], [".docs/x"], [".README.md"], []):
