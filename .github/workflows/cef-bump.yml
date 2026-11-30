@@ -51,6 +51,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.0"
+      - name: Read Zed pin for workspace bootstrap
+        id: pins
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          pins = json.load(open("pins.json", encoding="utf-8"))
+          print(f"zed_rev={pins['zed_rev']}")
+          PY
+      - name: Restore vendored Zed cache
+        id: zed-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Vendor gpui for cargo update
+        if: steps.zed-cache.outputs.cache-hit != 'true'
+        run: bash scripts/vendor-gpui.sh
+      - name: Save vendored Zed cache
+        if: steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
       - name: Run CEF bump classifier and updater
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}

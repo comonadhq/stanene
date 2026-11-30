@@ -266,6 +266,13 @@ class CefBumpClassificationTests(unittest.TestCase):
         for cmd in calls:
             self.assertEqual(cmd.count("--precise"), 1)
 
+    def test_cef_bump_workflow_vendors_gpui_before_running_updater(self):
+        wf = (cef_bump.ROOT / ".github/workflows/cef-bump.yml").read_text(encoding="utf-8")
+        vendor_pos = wf.find("scripts/vendor-gpui.sh")
+        bump_pos = wf.find("scripts/cef_bump.py")
+        self.assertGreater(vendor_pos, 0, "cef-bump.yml must bootstrap vendor/zed")
+        self.assertLess(vendor_pos, bump_pos, "vendor-gpui.sh must run before cef_bump.py")
+
 
 if __name__ == "__main__":
     unittest.main()
