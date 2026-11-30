@@ -18,4 +18,33 @@ import Base from '../layouts/Base.astro';
     Licensed under GPL-3.0-only. Source code lives at
     <a href="https://github.com/vahaah/stanene">github.com/vahaah/stanene</a>.
   </p>
+
+  <section id="known-issues">
+    <h2>Known limits and issues</h2>
+    <ul>
+      <li>
+        <strong>Media codecs:</strong> Stock CEF builds play VP9, AV1, Opus, and MP3, while H.264,
+        AAC, and HEVC require a custom codec build. Supported DRM streaming sites open in macOS WebKit.
+      </li>
+      <li>
+        <strong>Phishing and malware:</strong> Stanene Browser does not query Google Safe Browsing.
+        We recommend installing <code>uBlock Origin Lite</code> and using a filtering DNS resolver
+        such as Quad9.
+      </li>
+      <li>
+        <strong>Passkeys:</strong> iCloud Keychain and WebAuthn passkeys are not enabled yet and
+        require Apple's browser entitlement plus a CEF Alloy bridge.
+      </li>
+      <li>
+        <strong>Alloy pages:</strong> Chromium internal URLs such as <code>chrome://settings</code>
+        are unavailable; manage extensions at <code>stanene://extensions</code>.
+      </li>
+    </ul>
+    <p>
+      Read the full <a href="/known-limits">Known limits</a> page, report bugs via
+      <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a> or
+      <a href="https://github.com/vahaah/stanene/issues">GitHub Issues</a>, and send security
+      reports to <a href="mailto:security@comonad.co.uk">security@comonad.co.uk</a>.
+    </p>
+  </section>
 </Base>
