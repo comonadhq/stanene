@@ -1,11 +1,8 @@
-import base64
-import io
 import os
 import pathlib
 import sys
 import tempfile
 import unittest
-import urllib.error
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -111,39 +108,39 @@ class CheckCefPatchesTests(unittest.TestCase):
                 os.chdir(prev)
             self.assertEqual(errors, [])
 
-    def test_retries_transient_http_503_from_gitiles(self):
-        encoded = base64.b64encode(b"class ManagePasswordsUIController {};\n")
-        calls = {"n": 0}
+    def test_cache_dir_serves_pinned_files_without_network(self):
+        source = (
+            "class ManagePasswordsUIController {\n"
+            "  void Init();\n"
+            "  void OnPasswordSubmitted();\n"
+            "  void End();\n"
+            "};\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            patches = root / "patches"
+            patches.mkdir()
+            (patches / "chromium-seam.patch").write_text(SAMPLE_PATCH, encoding="utf-8")
+            cache_dir = root / "cache"
 
-        class OkResp:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self):
-                return encoded
-
-        def fake_urlopen(req, timeout=30):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise urllib.error.HTTPError(
-                    req.full_url, 503, "Service Unavailable", {}, io.BytesIO(b"")
+            with mock.patch.object(
+                check_cef_patches, "fetch_chromium_file", return_value=source
+            ) as fetch_mock:
+                errors = check_cef_patches.verify_patches(
+                    patches, "0" * 40, "158.0.8127.89", cache_dir=cache_dir
                 )
-            return OkResp()
+            self.assertEqual(errors, [])
+            self.assertEqual(fetch_mock.call_count, 1)
 
-        with (
-            mock.patch.object(check_cef_patches.urllib.request, "urlopen", side_effect=fake_urlopen),
-            mock.patch("time.sleep") as sleep_mock,
-        ):
-            text = check_cef_patches.fetch_chromium_file(
-                "158.0.8127.89",
-                "chrome/browser/ui/passwords/manage_passwords_ui_controller.h",
-            )
-        self.assertEqual(text, "class ManagePasswordsUIController {};\n")
-        self.assertEqual(calls["n"], 2)
-        sleep_mock.assert_called_once()
+            with mock.patch.object(
+                check_cef_patches,
+                "fetch_chromium_file",
+                side_effect=AssertionError("unexpected network fetch"),
+            ):
+                errors = check_cef_patches.verify_patches(
+                    patches, "0" * 40, "158.0.8127.89", cache_dir=cache_dir
+                )
+            self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
