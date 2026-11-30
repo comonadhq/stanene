@@ -108,36 +108,28 @@ Lane. tooling
 
 ### S2 The fork main is green with cocode-grade gates, the engine bots and new art
 
-State. now
+State. done
 Lane. fork
-Depends on. S1
-Exit.
-- Given a PR with 1 old word outside the credit block, a second credit block or a changed LICENSE, then `Check` fails. [criterion:GATE-1] [criterion:GATE-2] [criterion:CREDIT-1] [criterion:GPL-1]
-- Given the dev bundle, the smoke test finds the new name in 4 places and `strings` finds 0 old words. [criterion:E2E-NAME]
-- Given replayed index samples, the bump bot opens 1 PR that passes the pin and patch checks. A 160 crate opens with auto-merge off. [criterion:PINS-1] [criterion:PATCH-1] [criterion:CLASSIFY-1] [criterion:DONE-1]
-- Given a Zed release, the bot opens 1 PR when the 3 patches apply, and 1 issue with 0 PRs when one fails. [criterion:ZED-1]
-- Given main, `Check` passes 3 runs in a row and the smoke job passes 5 reruns on one SHA. [criterion:GREEN-1]
-- Given the repo, gitleaks finds 0, `cargo deny` exits 0, and no fork workflow uses repo secrets or Workflows write. [criterion:SUPPRESS-1] [criterion:APP-1]
-- Given the art sources, the DMG and website build pass and OCR finds 0 old words. Rulesets match D4 and D15. [criterion:ART-1] [criterion:RULESET-1] [criterion:SERIAL-1]
-Proof. `gh run list --workflow ci.yml --branch main --limit 3 --json conclusion`
-Baseline. Upstream CI ran 11 times on main with 0 green runs.
-
-| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
-|---|---|---|---|---|---|---|---|---|
-| 1 | Remove dead Windows wry backend and port credited CGColor and crash-restore fixes | W1 | a | crates/gpui-cef/, app/src/window_chrome.rs, app/src/browser/pages.rs | D20, D21 | `crash-restore` and workspace tests pass | `cargo test --workspace --locked` | report |
-| 2 | Add fork-owned brand icons, DMG layout and raster, Astro website, OG image, notices, and welcome lattice | W1 | b | app/assets/, app/src/extensions/, xtask/dmg/, website/ | D9, D10, D23 | Website builds and OCR reports 0 old words [criterion:ART-1] | `npm --prefix website run build` | report |
-| 3 | Unify engine pins in `pins.json` and add pin, patch, CEF bump, and Zed bump scripts | W2 | a | pins.json, scripts/check_pins.py, scripts/check_cef_patches.py, scripts/cef_bump.py, scripts/zed_bump.py | D14, D16, D17 | Replay fixtures and patch checks pass [criterion:PINS-1] [criterion:PATCH-1] [criterion:ZED-1] | `python3 -I -m unittest discover -s scripts -p 'test_*.py'` | report |
-| 4 | Add `cargo-deny`, `gitleaks`, zero-secrets cocode CI, hashed `name_gate.py`, and agent docs | W2 | b | deny.toml, .gitleaks.toml, .github/workflows/, scripts/name_gate.py, AGENTS.md | D11, D12, D13, D18, D19 | `cargo-deny`, `gitleaks`, `actionlint`, `zizmor`, and `name_gate` report 0 findings [criterion:SUPPRESS-1] [criterion:APP-1] | `python3 -I scripts/name_gate.py` | report |
-| 5 | Publish `vahaah/stanene` after full-ref scan, enforce branch rulesets, merge PR #1, and prove green `main` | W3 | integrator | .github/workflows/ci.yml, docs/plans/fork-bootstrap.md | D2, D4, D15, D27 | Public repo has 0 leaks and 0 secrets, rulesets active, and `Check` passes 3 main runs [criterion:PUBLISH-1] [criterion:RULESET-1] [criterion:GREEN-1] | `gh run list --workflow ci.yml --branch main --limit 3` | report |
 
 ### S3 A tagged version ships as a signed, notarized build with a signed feed
 
-State. later
+State. now
+Lane. fork
 Depends on. S2
-Fog. It needs these items.
-- An Apple organization account, a domain, a feed host, and the fork's Sparkle key with its custody.
-- A security review of the DevTools pipe and the extension bridge.
-- A GPL source link for each release, and a walk of the app as a new user.
+Exit.
+- Given the security review of the DevTools pipe, extension bridge, and agent tools, all 7 findings pass unit tests and gates. [criterion:SEC-1]
+- Given `website/public/_headers` and `website/public/_redirects`, Cloudflare Pages serves CSP/HSTS headers and routes `/download` and `/updates/*` to GitHub Releases. [criterion:FEED-1]
+- Given `xtask/updates.json` with the Sparkle public key and team `2NXKTJVY86`, `xtask publish` signs, notarizes, staples, and records the GPL-3.0 source link. [criterion:RELEASE-1]
+- Given the signed app bundle, a walk as a new user passes onboarding, browsing, and clean exit with zero Gatekeeper warnings. [criterion:WALK-1]
+Proof. `cargo test --workspace --locked && cargo run -p xtask --locked -- publish --offline`
+Baseline. S2 ships unsigned dev builds with updates disabled (`xtask/updates.json` empty) and 7 open security review findings.
+
+| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Harden signed-build home resolution, extension install records, and Keychain HMAC checks | W1 | a | app/src/brand.rs, app/src/keychain.rs, app/src/prefs.rs, app/src/extensions.rs, app/src/settings.rs, app/src/agent/access.rs | D25 | Signed builds ignore `HOME`, refuse unrecorded extensions, and fail closed on tampered files [criterion:SEC-1] | `cargo test -p stanene-browser --locked -- brand:: keychain::` | report |
+| 2 | Add Cloudflare Pages headers/redirects, GPL source link in `release.json`, transient HTTP retry in `check_cef_patches.py`, and Sparkle public key in `xtask/updates.json` | W1 | b | website/public/_headers, website/public/_redirects, website/src/pages/index.astro, xtask/, scripts/check_cef_patches.py | D6, D9, D10 | Website builds, `xtask` tests pass, and `gitleaks` reports 0 leaks [criterion:FEED-1] | `npm --prefix website run build && cargo test -p xtask --locked` | report |
+| 3 | Harden extension shim injection, CEF navigation checks, in-process CRX extraction, profile isolation, agent cancellation, and activeTab checks | W2 | a | app/src/extensions.rs, app/src/extensions/crx.rs, crates/gpui-cef/, app/src/browser/, app/src/agent/ | D8 | All remaining 6 security review findings pass unit tests with 0 `cargo-deny` findings [criterion:SEC-1] | `cargo test --workspace --locked` | report |
+| 4 | Run signed Developer ID build, Apple notarization, Sparkle appcast generation, and first-user walk | W3 | integrator | docs/plans/fork-bootstrap.md | D22, D25 | Signed, notarized DMG and signed `appcast.xml` verify with `spctl` and pass new-user walk [criterion:RELEASE-1] [criterion:WALK-1] | `spctl --assess --type execute --verbose=2` | approve one-way |
 
 ### S4 Each CEF version gets a codec build on a self-hosted builder
 
