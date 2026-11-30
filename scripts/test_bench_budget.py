@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import plistlib
 import sys
+import tempfile
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_budget
@@ -174,6 +177,39 @@ Summary Footprint: 1106 MB
         passed, failures, _ = bench_budget.evaluate_budgets(_good_results(), budgets)
         self.assertFalse(passed)
         self.assertTrue(any("missing limit in enforce mode" in item for item in failures))
+
+    def test_validate_isolated_bundle_rejects_signed_build_marker_even_when_adhoc(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "Stanene Browser.app"
+            contents = bundle / "Contents"
+            contents.mkdir(parents=True)
+            with mock.patch.object(bench_budget, "is_developer_id_signed", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "StaneneSignedBuild"):
+                    bench_budget.validate_isolated_bundle(bundle, {"StaneneSignedBuild": True})
+                with self.assertRaisesRegex(RuntimeError, "StaneneSignedBuild"):
+                    bench_budget.validate_isolated_bundle(bundle, {})
+                bench_budget.validate_isolated_bundle(bundle, {"StaneneSignedBuild": False})
+            with (
+                mock.patch.object(bench_budget, "is_developer_id_signed", return_value=True),
+                self.assertRaisesRegex(RuntimeError, "Developer ID"),
+            ):
+                bench_budget.validate_isolated_bundle(bundle, {"StaneneSignedBuild": False})
+            plist_path = contents / "Info.plist"
+            with plist_path.open("wb") as fh:
+                plistlib.dump({"CFBundleExecutable": "Stanene Browser", "StaneneSignedBuild": True}, fh)
+            with (
+                mock.patch.object(bench_budget.sys, "platform", "darwin"),
+                mock.patch.object(bench_budget, "is_developer_id_signed", return_value=False),
+                self.assertRaisesRegex(RuntimeError, "StaneneSignedBuild"),
+            ):
+                bench_budget.measure_bundle(
+                    bundle,
+                    launches=1,
+                    weighings=1,
+                    settle_one=0.0,
+                    settle_ten=0.0,
+                    tab_timeout=1.0,
+                )
 
 
 if __name__ == "__main__":

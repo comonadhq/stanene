@@ -389,6 +389,25 @@ def is_developer_id_signed(bundle: Path) -> bool:
     )
 
 
+def validate_isolated_bundle(bundle: Path, info: dict[str, Any]) -> None:
+    signed_build = info.get("StaneneSignedBuild")
+    if signed_build is True:
+        raise RuntimeError(
+            "bundle Info.plist has StaneneSignedBuild=true and ignores HOME; "
+            "pass an ad-hoc release bundle from `cargo run -p xtask -- release`"
+        )
+    if signed_build is not False:
+        raise RuntimeError(
+            "bundle Info.plist is missing boolean StaneneSignedBuild=false; "
+            "refusing to launch with temporary HOME"
+        )
+    if is_developer_id_signed(bundle):
+        raise RuntimeError(
+            "bundle has a Developer ID signature and ignores HOME; "
+            "pass an ad-hoc release bundle from `cargo run -p xtask -- release`"
+        )
+
+
 def _pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -559,13 +578,9 @@ def measure_bundle(
     info_path = bundle / "Contents" / "Info.plist"
     if not info_path.is_file():
         raise RuntimeError(f"missing bundle Info.plist at {info_path}")
-    if is_developer_id_signed(bundle):
-        raise RuntimeError(
-            "bundle has a Developer ID signature and ignores HOME; pass an ad-hoc release bundle "
-            "from `cargo run -p xtask -- release`"
-        )
     with info_path.open("rb") as fh:
         info = plistlib.load(fh)
+    validate_isolated_bundle(bundle, info)
     executable = str(bundle / "Contents" / "MacOS" / info["CFBundleExecutable"])
     version = str(info.get("CFBundleShortVersionString", "unknown"))
 
