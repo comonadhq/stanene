@@ -77,7 +77,14 @@ pub fn same(a: Option<&str>, b: Option<&str>) -> bool {
 /// Stanene's own pages stay in the main profile, where Stanene listens to them.
 /// They are the only pages of an extension under the bridge's folder.
 pub fn for_page(url: &str, space: Option<&str>) -> Option<String> {
-    if url.starts_with("chrome-extension://") && url.contains("/stanene_bridge/") {
+    let prefix = format!(
+        "chrome-extension://{}/stanene_bridge/",
+        crate::extensions::CORE_ID
+    );
+    if url
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    {
         return None;
     }
     space.map(str::to_string)
@@ -403,12 +410,26 @@ mod tests {
 
     #[test]
     fn only_stanene_s_own_pages_stay_in_the_main_profile() {
+        let own = format!(
+            "chrome-extension://{}/stanene_bridge/welcome.html",
+            crate::extensions::CORE_ID
+        );
+        assert_eq!(for_page(&own, Some("Work")), None);
         assert_eq!(
             for_page(
                 "chrome-extension://abc/stanene_bridge/welcome.html",
                 Some("Work")
-            ),
-            None
+            )
+            .as_deref(),
+            Some("Work")
+        );
+        assert_eq!(
+            for_page(
+                "chrome-extension://abc/popup.html?/stanene_bridge/x",
+                Some("Work")
+            )
+            .as_deref(),
+            Some("Work")
         );
         assert_eq!(
             for_page("chrome-extension://abc/popup.html", Some("Work")).as_deref(),
