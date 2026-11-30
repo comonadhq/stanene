@@ -15,7 +15,7 @@ use anyhow::Context;
 use crate::{notarize, APP_NAME, VERSION};
 
 pub fn dmg_name() -> String {
-    format!("{APP_NAME} {VERSION}.dmg")
+    format!("{}-{VERSION}.dmg", APP_NAME.replace(' ', "-"))
 }
 
 /// What goes into the image: a copy of the app under its own name, and the

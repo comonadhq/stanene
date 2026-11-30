@@ -285,6 +285,10 @@ pub struct Provenance {
     pub cef_build: Option<serde_json::Value>,
 }
 
+pub fn source_archive_url(version: &str) -> String {
+    format!("https://github.com/vahaah/stanene/archive/refs/tags/v{version}.tar.gz")
+}
+
 /// What went out, for the record. The checksums let a later look tell
 /// whether an uploaded file is this one.
 pub fn write_record(
@@ -302,6 +306,7 @@ pub fn write_record(
     let record = serde_json::json!({
         "version": version,
         "commit": commit,
+        "source_url": source_archive_url(version),
         "zed_revision": provenance.zed_revision,
         "cef_crate": provenance.cef_crate,
         "cef_build": provenance.cef_build,
@@ -381,6 +386,12 @@ pub fn instructions(published: &Published) -> String {
     }
     text += &format!("\n3. Last, the feed, to {}\n", published.feed_url);
     text += &format!("     {}\n\n", published.updates.join(feed_name).display());
+    if let Some(version) = published.version_dir.file_name().and_then(|v| v.to_str()) {
+        text += &format!(
+            "GPL-3.0 source archive: {}\n\n",
+            source_archive_url(version)
+        );
+    }
     text += &format!(
         "Keep {} as it is: the next release makes its delta updates from the zips in it, \
          and its dSYMs are what crash reports are read with.\n",
@@ -623,6 +634,10 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(dir.join(RECORD)).unwrap()).unwrap();
         assert_eq!(record["version"], "0.1.2");
         assert_eq!(record["commit"], "deadbeef");
+        assert_eq!(
+            record["source_url"],
+            "https://github.com/vahaah/stanene/archive/refs/tags/v0.1.2.tar.gz"
+        );
         assert_eq!(record["zed_revision"], "ef07");
         assert_eq!(record["cef_crate"], "158.0.0+158.0.6");
         assert_eq!(record["cef_build"]["cef_version"], "158.0.6");
