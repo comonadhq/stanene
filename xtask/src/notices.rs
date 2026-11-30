@@ -325,6 +325,10 @@ fn sections(root: &Path, framework: &Path, sparkle: Option<&Path>) -> anyhow::Re
         });
     }
     sections.push(Section {
+        title: "agent-browser (https://github.com/vercel-labs/agent-browser), snapshot format".into(),
+        body: read_text(&root.join("licenses/agent-browser/NOTICE"))?,
+    });
+    sections.push(Section {
         title: "Tabler Icons (https://tabler.io/icons)".into(),
         body: read_text(&root.join("app/assets/icons/LICENSE"))?,
     });
@@ -573,10 +577,14 @@ mod tests {
             .iter()
             .map(|section| section.title.as_str())
             .collect();
-        assert_eq!(titles.len(), 5, "{titles:?}");
+        assert_eq!(titles.len(), 6, "{titles:?}");
         assert!(sections[0].body.contains("gpui-cef contributors"));
         assert!(sections[1].body.contains("LGPL-2.1"));
         assert!(sections[1].body.contains("stock CEF"));
+        assert!(sections.iter().any(|section| {
+            section.title.contains("agent-browser")
+                && section.body.contains("Apache License, Version 2.0")
+        }));
     }
 
     #[test]
