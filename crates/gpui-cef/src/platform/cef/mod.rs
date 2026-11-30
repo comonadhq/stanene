@@ -1104,7 +1104,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_back();
         }
-        self.page.allow_history_navigation();
+        self.shared.allow_history_navigation();
         if let Some(browser) = &self.browser {
             browser.go_back();
         }
@@ -1115,7 +1115,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_forward();
         }
-        self.page.allow_history_navigation();
+        self.shared.allow_history_navigation();
         if let Some(browser) = &self.browser {
             browser.go_forward();
         }

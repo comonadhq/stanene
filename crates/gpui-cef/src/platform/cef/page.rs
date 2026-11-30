@@ -152,7 +152,6 @@ pub(crate) struct PageState {
     /// [`crate::Webview::hold_in_place`].
     held_to: RefCell<Option<String>>,
     allowed_navigation: RefCell<Option<String>>,
-    allow_history_navigation: Cell<bool>,
     /// The password manager's offer to save a sign-in made here.
     pub(crate) passwords: super::passwords::PasswordState,
 }
@@ -181,7 +180,6 @@ impl PageState {
             navigating: RefCell::new(String::new()),
             held_to: RefCell::new(None),
             allowed_navigation: RefCell::new(None),
-            allow_history_navigation: Cell::new(false),
             passwords: Default::default(),
         })
     }
@@ -209,10 +207,6 @@ impl PageState {
 
     pub(crate) fn allow_navigation(&self, url: &str) {
         *self.allowed_navigation.borrow_mut() = Some(url.to_string());
-    }
-
-    pub(crate) fn allow_history_navigation(&self) {
-        self.allow_history_navigation.set(true);
     }
 
     /// Whether the main frame may go to `url` as it is held: only to the
@@ -424,7 +418,7 @@ wrap_request_handler! {
                 None
             };
             let allow_history = if is_main {
-                self.page.allow_history_navigation.replace(false)
+                self.page.shared.take_history_navigation()
             } else {
                 false
             };
