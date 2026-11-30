@@ -52,11 +52,12 @@ usage: cargo run -p xtask -- [task]
                        sign a bundle inside-out with STANENE_SIGN_IDENTITY
   notarize [APP]       send a signed bundle to Apple, staple it, zip it, and
                        make a signed and notarized disk image of it
-  publish [--skip-smoke] [--offline]
+  publish [--skip-smoke] [--offline] [--allow-stock-cef]
                        check, build, sign, smoke test, notarize, keep the
                        dSYMs and generate the feed in STANENE_RELEASES_DIR, then
                        say what to upload. Uploads nothing itself. --offline
                        skips comparing the version with the live feed.
+                       --allow-stock-cef permits stock CEF before codec builds.
   install [APP]        copy a release bundle to /Applications
   sparkle              fetch the pinned Sparkle and print where its tools are
 
@@ -65,11 +66,25 @@ APP defaults to the release bundle. See docs/release.md.";
 #[derive(Debug, PartialEq)]
 enum Task {
     Bundle,
-    Release { signed: bool, allow_stock_cef: bool },
-    Sign { ad_hoc: bool, app: Option<PathBuf> },
-    Notarize { app: Option<PathBuf> },
-    Publish { skip_smoke: bool, offline: bool },
-    Install { app: Option<PathBuf> },
+    Release {
+        signed: bool,
+        allow_stock_cef: bool,
+    },
+    Sign {
+        ad_hoc: bool,
+        app: Option<PathBuf>,
+    },
+    Notarize {
+        app: Option<PathBuf>,
+    },
+    Publish {
+        skip_smoke: bool,
+        offline: bool,
+        allow_stock_cef: bool,
+    },
+    Install {
+        app: Option<PathBuf>,
+    },
     Sparkle,
 }
 
@@ -120,11 +135,12 @@ fn parse(args: &[String]) -> anyhow::Result<Task> {
             Ok(Task::Notarize { app })
         }
         "publish" => {
-            allow_flags(&["--skip-smoke", "--offline"])?;
+            allow_flags(&["--skip-smoke", "--offline", cef_kind::ALLOW_STOCK_FLAG])?;
             no_path()?;
             Ok(Task::Publish {
                 skip_smoke: flags.contains(&"--skip-smoke"),
                 offline: flags.contains(&"--offline"),
+                allow_stock_cef: flags.contains(&cef_kind::ALLOW_STOCK_FLAG),
             })
         }
         "install" => {
@@ -257,7 +273,8 @@ fn main() -> anyhow::Result<()> {
         Task::Publish {
             skip_smoke,
             offline,
-        } => publish::publish(skip_smoke, offline, &env, &target)?,
+            allow_stock_cef,
+        } => publish::publish(skip_smoke, offline, allow_stock_cef, &env, &target)?,
         Task::Install { app } => {
             let installed =
                 install::install(&existing_app(app)?).context("could not install the bundle")?;
@@ -337,21 +354,32 @@ mod tests {
             parse(&args(&["publish"])).unwrap(),
             Task::Publish {
                 skip_smoke: false,
-                offline: false
+                offline: false,
+                allow_stock_cef: false,
             }
         );
         assert_eq!(
             parse(&args(&["publish", "--skip-smoke"])).unwrap(),
             Task::Publish {
                 skip_smoke: true,
-                offline: false
+                offline: false,
+                allow_stock_cef: false,
             }
         );
         assert_eq!(
             parse(&args(&["publish", "--offline", "--skip-smoke"])).unwrap(),
             Task::Publish {
                 skip_smoke: true,
-                offline: true
+                offline: true,
+                allow_stock_cef: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["publish", "--offline", "--allow-stock-cef"])).unwrap(),
+            Task::Publish {
+                skip_smoke: false,
+                offline: true,
+                allow_stock_cef: true,
             }
         );
         assert!(parse(&args(&["publish", "Some.app"])).is_err());

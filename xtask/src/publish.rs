@@ -271,6 +271,7 @@ fn step(number: u8, what: &str) {
 pub fn publish(
     skip_smoke: bool,
     offline: bool,
+    allow_stock_cef: bool,
     env: &impl Fn(&str) -> Option<String>,
     target: &Path,
 ) -> anyhow::Result<()> {
@@ -348,6 +349,10 @@ pub fn publish(
         None => println!("Releasing {version}, the first from {}", releases.display()),
     }
 
+    if allow_stock_cef {
+        println!("Allowing stock CEF: {}", cef_kind::ALLOW_STOCK_FLAG);
+    }
+
     // A signed build ignores the debugging port and the dev hooks the smoke
     // test drives the app through, so the test runs on an ad-hoc build of
     // the same commit and CEF, and the signed build follows it.
@@ -355,7 +360,7 @@ pub fn publish(
     if skip_smoke {
         println!("Skipped: --skip-smoke");
     } else {
-        let tested = crate::release(false, false, env, target)?;
+        let tested = crate::release(false, allow_stock_cef, env, target)?;
         let status = Command::new("python3")
             .current_dir(&root)
             .arg("scripts/smoke_test.py")
@@ -372,7 +377,7 @@ pub fn publish(
     }
 
     step(3, "Building and signing the release");
-    let app = crate::release(true, false, env, target)?;
+    let app = crate::release(true, allow_stock_cef, env, target)?;
     // The build runs without `--locked`; it must not have changed the lock.
     releases::check_clean(&git(&root, &["status", "--porcelain", "--", "Cargo.lock"])?)
         .context("the build changed Cargo.lock, so it is not what was checked")?;

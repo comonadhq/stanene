@@ -75,6 +75,10 @@ Then, for every release, bump `version` in `[workspace.package]`, commit, and:
 cargo run -p xtask -- publish
 ```
 
+For the first bootstrap release before codec CEF is built and before a live
+`appcast.xml` exists, pass `--offline --allow-stock-cef`. Plain `publish`
+refuses stock CEF by default.
+
 0.1.0 and 0.1.1 went out this way. Each step stops the run if it fails, and says
 what it was doing. The checks marked *new* below were added after 0.1.1 and have
 not met a real run yet.
