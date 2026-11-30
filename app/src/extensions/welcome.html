@@ -66,6 +66,27 @@
     </div>
   </section>
 
+  <section class="step" data-step="profile-folder">
+    <h1>Import from a Profile Folder</h1>
+    <p class="lead" id="folder-lead">Choose a compatible profile folder or backup snapshot to bring over spaces, favorites, pins, folders and history.</p>
+    <ol class="guide">
+      <li>Open <b>Choose Folder…</b> below</li>
+      <li>Select a profile folder (for example inside <b>~/Library/Application Support/</b>) or a backup snapshot</li>
+      <li>Nothing in the source folder is modified</li>
+    </ol>
+    <button class="drop" id="folder-zone">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      <span id="folder-zone-label">Choose a profile folder</span>
+    </button>
+    <p class="status" id="folder-status" hidden></p>
+    <ul class="warnings" id="folder-warnings" hidden></ul>
+    <div class="actions">
+      <button class="primary" id="folder-choose">Choose Folder…</button>
+      <button class="primary" data-next id="folder-continue" hidden>Continue</button>
+      <button data-next id="folder-skip">Skip</button>
+    </div>
+  </section>
+
   <section class="step" data-step="default">
     <h1>Open links here</h1>
     <p class="lead">Make {{short_name}} your default browser, so links from Mail, Slack and other apps open in it.</p>

@@ -24,8 +24,9 @@ use crate::{
     browser_import::{
         self, bookmarks, history,
         plan::{self, Existing, ExistingFolder, ExistingSpace, FolderRef, Plan},
-        safari, Choice, Read,
+        profile_folder, safari, Choice, Read,
     },
+    prefs,
     style::theme_presets,
 };
 
@@ -71,6 +72,7 @@ impl Space {
 #[derive(Default)]
 struct Done {
     bookmarks: usize,
+    favorites: usize,
     spaces: usize,
     history: usize,
     extensions: usize,
@@ -87,12 +89,20 @@ impl Done {
         }
         json!({
             "bookmarks": self.bookmarks,
+            "favorites": self.favorites,
             "history": self.history,
             "extensions": self.extensions,
             "spaces": self.spaces,
             "warnings": self.warnings,
         })
     }
+}
+
+#[derive(Default)]
+struct SavedImportCounts {
+    spaces: usize,
+    pins: usize,
+    favorites: usize,
 }
 
 impl BrowserWindow {
@@ -411,6 +421,232 @@ impl BrowserWindow {
             // Safari's passwords are only ever pointed to, never read.
             reply["passwords"] = 0.into();
             Ok(reply)
+        })
+    }
+
+    fn apply_saved_profile_import(
+        &mut self,
+        spaces: Vec<prefs::SavedSpace>,
+        favorites: Vec<prefs::SavedPin>,
+        cx: &mut Context<Self>,
+    ) -> Result<SavedImportCounts, String> {
+        if let Some(why) = self.refuses_import() {
+            return Err(why.to_string());
+        }
+        let mut added = Added::default();
+        let mut prev_icons: Vec<(usize, String)> = Vec::new();
+        let mut counts = SavedImportCounts::default();
+        let showing = self.current;
+
+        for saved in spaces {
+            let found = self.spaces.iter().position(|space| {
+                profile_folder::space_matches_saved(
+                    &space.name,
+                    space.profile.as_deref(),
+                    &saved.name,
+                    saved.profile.as_deref(),
+                )
+            });
+            let index = match found {
+                Some(index) => {
+                    if self.spaces[index].icon.is_empty() && !saved.icon.is_empty() {
+                        prev_icons.push((index, std::mem::take(&mut self.spaces[index].icon)));
+                        self.spaces[index].icon = saved.icon;
+                    }
+                    index
+                }
+                None => {
+                    let id = prefs::new_space_id();
+                    self.spaces.push(Space {
+                        id,
+                        name: saved.name,
+                        icon: saved.icon,
+                        theme: saved.theme,
+                        tabs: Vec::new(),
+                        favorites: Vec::new(),
+                        last_active: None,
+                        pins_collapsed: saved.pins_collapsed,
+                        folders: Vec::new(),
+                        profile: saved.profile,
+                    });
+                    added.spaces.push(id);
+                    counts.spaces += 1;
+                    self.spaces.len() - 1
+                }
+            };
+            self.current = index;
+            let space_id = self.spaces[index].id;
+            let existing_folders: Vec<u64> = self.spaces[index]
+                .folders
+                .iter()
+                .map(|folder| folder.id)
+                .collect();
+            let folders = self.merge_imported_folders(&saved.folders);
+            for folder in &self.spaces[index].folders {
+                if !existing_folders.contains(&folder.id) {
+                    added.folders.push((space_id, folder.id));
+                }
+            }
+            for pin in saved.pins {
+                if profile_folder::has_pinned_url(
+                    self.tabs().iter().map(|tab| (tab.pinned, tab.url.as_str())),
+                    &pin.url,
+                ) {
+                    continue;
+                }
+                let folder = pin.folder.and_then(|id| folders.get(&id).copied());
+                let id = self.add_tab(pin.url, pin.title, "world", true);
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.folder = folder;
+                    tab.name = pin.name;
+                }
+                added.tabs.push(id);
+                counts.pins += 1;
+            }
+            self.settle_pins();
+            for pin in saved.favorites {
+                if self.space().favorites.iter().any(|tab| tab.url == pin.url) {
+                    continue;
+                }
+                let id = self.add_tab(pin.url, pin.title, "world", true);
+                if let Some(tab) = self.tab_mut(id) {
+                    if pin.profile.is_some() {
+                        tab.profile = pin.profile;
+                    }
+                    tab.name = pin.name;
+                }
+                self.move_to_favorites(id, usize::MAX, cx);
+                added.tabs.push(id);
+                counts.favorites += 1;
+            }
+        }
+        for pin in favorites {
+            self.current = self.favorite_home(pin.profile.as_deref());
+            if self.space().favorites.iter().any(|tab| tab.url == pin.url) {
+                continue;
+            }
+            let id = self.add_tab(pin.url, pin.title, "world", true);
+            if let Some(tab) = self.tab_mut(id) {
+                if pin.profile.is_some() {
+                    tab.profile = pin.profile;
+                }
+                tab.name = pin.name;
+            }
+            self.move_to_favorites(id, usize::MAX, cx);
+            added.tabs.push(id);
+            counts.favorites += 1;
+        }
+        self.current = showing;
+
+        if let Err(error) = self.write_spaces(cx) {
+            self.undo_import(added);
+            for (index, icon) in prev_icons {
+                if let Some(space) = self.spaces.get_mut(index) {
+                    space.icon = icon;
+                }
+            }
+            log::warn!("could not save the profile folder import: {error}");
+            return Err("Couldn't save, so nothing changed.".to_string());
+        }
+        cx.notify();
+        Ok(counts)
+    }
+
+    pub(super) fn run_profile_folder_import(
+        &mut self,
+        dir: PathBuf,
+        page: &'static str,
+        field: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Value, String>> {
+        if let Some(why) = self.refuses_import() {
+            return Task::ready(Err(why.into()));
+        }
+        if IMPORTING.swap(true, Ordering::SeqCst) {
+            return Task::ready(Err("An import is already under way.".into()));
+        }
+        let task = self.import_profile_folder(dir, page, field, cx);
+        cx.spawn(async move |_, _| {
+            let result = task.await;
+            IMPORTING.store(false, Ordering::SeqCst);
+            result
+        })
+    }
+
+    fn import_profile_folder(
+        &mut self,
+        dir: PathBuf,
+        page: &'static str,
+        field: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Value, String>> {
+        cx.spawn(async move |this, cx| {
+            let current_profile = prefs::profile_dir();
+            let found = cx
+                .background_executor()
+                .spawn(async move { profile_folder::read_folder(&dir, current_profile.as_deref()) })
+                .await?;
+            let mut done = Done {
+                warnings: found.warnings,
+                ..Done::default()
+            };
+            let counts = this
+                .update(cx, |this, cx| {
+                    this.apply_saved_profile_import(found.spaces, found.favorites, cx)
+                })
+                .map_err(|_| "The window closed.".to_string())??;
+            done.spaces = counts.spaces;
+            done.bookmarks = counts.pins;
+            done.favorites = counts.favorites;
+
+            let history_sources = found.history_sources;
+            let imported_db = found.imported_history_db;
+            if !history_sources.is_empty() || imported_db.is_some() {
+                cx.update(|cx| {
+                    super::pages::post_import_step_on(
+                        page,
+                        field,
+                        "Bringing over your history…",
+                        cx,
+                    )
+                });
+                let (visits, failed) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut total = 0;
+                        let mut failed = Vec::new();
+                        if !history_sources.is_empty() {
+                            let outcome = history::import(&history_sources);
+                            total += outcome.visits;
+                            failed.extend(outcome.failed);
+                        }
+                        if let Some(db) = imported_db {
+                            match history::import_store_file(&db) {
+                                Ok(count) => total += count,
+                                Err(error) => {
+                                    log::warn!("could not import carried history: {error}");
+                                    failed.push("imported history".into());
+                                }
+                            }
+                        }
+                        (total, failed)
+                    })
+                    .await;
+                done.history = visits;
+                if !failed.is_empty() {
+                    done.warnings.push(format!(
+                        "The history from {} couldn't be read. Quit the other browser and import again: nothing gets doubled.",
+                        failed.join(", ")
+                    ));
+                }
+                if visits > 0 {
+                    cx.update(|cx| {
+                        crate::history::History::global(cx)
+                            .update(cx, |history, cx| history.reload(cx));
+                    });
+                }
+            }
+            Ok(done.into_json())
         })
     }
 }

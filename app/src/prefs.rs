@@ -745,6 +745,12 @@ fn parse_spaces(prefs: &Map<String, Value>) -> (Vec<SavedSpace>, usize) {
     (spaces, current)
 }
 
+pub fn parse_spaces_without_icons(prefs: &Map<String, Value>) -> (Vec<SavedSpace>, Vec<SavedPin>) {
+    let (spaces, _) = parse_spaces_only(prefs, Icons::Skip);
+    let shared_favorites = read_pins_with(prefs.get("favorites"), Icons::Skip);
+    (spaces, shared_favorites)
+}
+
 /// Favorites were once one list for every space. Each goes to the first space
 /// in its profile, or else the one showing, and keeps that profile.
 pub fn adopt_shared_favorites(spaces: &mut [SavedSpace], favorites: Vec<SavedPin>, current: usize) {

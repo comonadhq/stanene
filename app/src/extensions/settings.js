@@ -146,7 +146,37 @@ const showAgents = ({ agents: on }, spaces, tool) => {
   }));
 };
 
-stanene.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, usageCounts, error, sites, spaces, agentSpaces, agentTool: tool }) => {
+const showFolderImport = (state) => {
+  const button = element('import-folder');
+  const note = element('import-folder-note');
+  const busy = Boolean(state.running);
+  button.disabled = busy;
+  if (busy) {
+    note.textContent = state.step ?? 'Bringing it over…';
+    return;
+  }
+  if (state.error) {
+    note.textContent = `Could not import folder: ${state.error}`;
+    return;
+  }
+  if (!state.done) return;
+  const { spaces = 0, bookmarks = 0, favorites = 0, history = 0, warnings = [] } = state.done;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const parts = [];
+  if (spaces) parts.push(plural(spaces, 'space', 'spaces'));
+  if (favorites) parts.push(plural(favorites, 'favorite', 'favorites'));
+  if (bookmarks) parts.push(plural(bookmarks, 'pin', 'pins'));
+  if (history) parts.push(plural(history, 'page of history', 'pages of history'));
+  let text = parts.length ? `Imported ${parts.join(', ')}.` : 'Nothing new to import from that folder.';
+  if (warnings.length) text += ` ${warnings[0]}`;
+  note.textContent = text;
+};
+
+stanene.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, usageCounts, error, sites, spaces, agentSpaces, agentTool: tool, importFolder }) => {
+  if (importFolder) {
+    showFolderImport(importFolder);
+    return;
+  }
   // Word of the spaces alone: one was added, renamed or removed.
   if (!settings && spaces) {
     if (current) showRoutes(current, spaces);
@@ -223,6 +253,7 @@ element('downloads-pick').onclick = () => stanene.send('pick-downloads');
 element('passwords').onclick = () => stanene.send('passwords');
 element('export').onclick = () => stanene.send('export');
 element('import').onclick = () => stanene.send('import');
+element('import-folder').onclick = () => stanene.send('import-folder');
 
 const whatToClear = () => {
   const on = (name) => document.querySelector(`[data-clear="${name}"]`).checked;

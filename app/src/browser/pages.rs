@@ -131,11 +131,11 @@ fn post(page: &str, mut state: Value, cx: &App) {
 /// one reads as under way rather than stuck. `of` is the import: `import`
 /// from a browser on this Mac, or `safari` from Safari's file.
 pub(super) fn post_import_step(of: &str, step: &str, cx: &App) {
-    post(
-        "welcome",
-        json!({ of: { "running": true, "step": step } }),
-        cx,
-    );
+    post_import_step_on("welcome", of, step, cx);
+}
+
+pub(super) fn post_import_step_on(page: &str, of: &str, step: &str, cx: &App) {
+    post(page, json!({ of: { "running": true, "step": step } }), cx);
 }
 
 /// Tells `stanene://downloads` the list as it is now.
@@ -313,6 +313,7 @@ fn on_page_request(request: &Value, cx: &mut App) {
         }
         ("settings", "export") => export(cx),
         ("settings", "import") => import(cx),
+        ("settings", "import-folder") => import_profile_folder("settings", "importFolder", cx),
         ("settings" | "welcome", "default-browser") => {
             crate::system::make_default_browser(cx);
             send_settings(None, cx);
@@ -345,6 +346,7 @@ fn on_page_request(request: &Value, cx: &mut App) {
         ("welcome", "load") => send_welcome(cx),
         ("welcome", "import-scan" | "import-run") => on_import_request(action, request, cx),
         ("welcome", "import-safari") => import_safari(cx),
+        ("welcome", "import-folder") => import_profile_folder("welcome", "profileFolder", cx),
         ("welcome", "finish") => {
             // Only a yes counts as one, as for usage counts.
             let block_ads = request["ads"] == true;
@@ -465,6 +467,59 @@ fn import_safari(cx: &mut App) {
             Err(error) => json!({ "safari": { "error": error } }),
         };
         cx.update(|cx| post("welcome", reply, cx));
+    })
+    .detach();
+}
+
+fn import_profile_folder(page: &'static str, field: &'static str, cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Import".into()),
+    });
+    cx.spawn(async move |cx| {
+        let dir = match picked.await {
+            Ok(Ok(Some(paths))) => paths.into_iter().next(),
+            _ => None,
+        };
+        let Some(dir) = dir else {
+            cx.update(|cx| post(page, json!({ field: {} }), cx));
+            return;
+        };
+        let task = cx.update(|cx| {
+            let handle = if page == "welcome" {
+                window_showing("welcome", cx).ok_or("Open a browser window first.")?
+            } else {
+                frontmost_window(cx)
+                    .ok_or("Open one of your own windows, not a private one, to import into.")?
+            };
+            let task = handle
+                .update(cx, |this, _, cx| {
+                    this.run_profile_folder_import(dir, page, field, cx)
+                })
+                .map_err(|_| "The window closed.")?;
+            post(page, json!({ field: { "running": true } }), cx);
+            Ok::<_, &str>((handle, task))
+        });
+        let reply = match task {
+            Ok((handle, task)) => match task.await {
+                Ok(done) => {
+                    if page == "settings" {
+                        cx.update(|cx| {
+                            send_settings(None, cx);
+                            handle
+                                .update(cx, |this, _, cx| this.show_toast("Imported", cx))
+                                .ok();
+                        });
+                    }
+                    json!({ field: { "done": done } })
+                }
+                Err(error) => json!({ field: { "error": error } }),
+            },
+            Err(error) => json!({ field: { "error": error } }),
+        };
+        cx.update(|cx| post(page, reply, cx));
     })
     .detach();
 }

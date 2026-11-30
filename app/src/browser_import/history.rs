@@ -283,6 +283,60 @@ pub fn import_visited(profile: &str, visited: &[Visited]) -> Result<usize, Strin
     import_visited_into(profile, visited, &path)
 }
 
+fn copy_imported_store(transaction: &Connection) -> rusqlite::Result<usize> {
+    let excluded = crate::browser::profiles::AGENTS_FOLDER;
+    transaction.execute(
+        "INSERT INTO pages (profile, url, title, visit_count, typed_count, last_visit)
+         SELECT profile, url, title, visit_count, typed_count, last_visit
+         FROM other.pages
+         WHERE profile != ?1 AND (url LIKE 'https://%' OR url LIKE 'http://%')
+         ON CONFLICT (profile, url) DO UPDATE SET
+            title = CASE WHEN excluded.title = '' THEN title ELSE excluded.title END,
+            visit_count = max(visit_count, excluded.visit_count),
+            typed_count = max(typed_count, excluded.typed_count),
+            last_visit = max(last_visit, excluded.last_visit)",
+        params![excluded],
+    )?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO visits (page, visited_at, transition)
+         SELECT dst.id, v.visited_at, v.transition
+         FROM other.visits AS v
+         JOIN other.pages AS src ON src.id = v.page
+         JOIN main.pages AS dst ON dst.profile = src.profile AND dst.url = src.url
+         WHERE src.profile != ?1
+           AND (src.url LIKE 'https://%' OR src.url LIKE 'http://%')",
+        params![excluded],
+    )
+}
+
+pub(super) fn import_store_file_into(source_db: &Path, path: &Path) -> Result<usize, String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).ok();
+    }
+    let store = open_store(path).map_err(|error| error.to_string())?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let copy = DatabaseCopy::of(source_db, folder).map_err(|error| error.to_string())?;
+    store
+        .execute(
+            "ATTACH DATABASE ?1 AS other",
+            [copy.path().to_string_lossy().as_ref()],
+        )
+        .map_err(|error| error.to_string())?;
+    let imported = (|| -> rusqlite::Result<usize> {
+        let transaction = store.unchecked_transaction()?;
+        let visits = copy_imported_store(&transaction)?;
+        transaction.commit()?;
+        Ok(visits)
+    })();
+    store.execute("DETACH DATABASE other", []).ok();
+    imported.map_err(|error| error.to_string())
+}
+
+pub fn import_store_file(source_db: &Path) -> Result<usize, String> {
+    let path = store_path().ok_or_else(|| "there is nowhere to keep history".to_string())?;
+    import_store_file_into(source_db, &path)
+}
+
 /// `%` and `_` mean something to LIKE. Typed, they mean themselves.
 fn like_escape(text: &str) -> String {
     text.replace('\\', "\\\\")
