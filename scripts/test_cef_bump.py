@@ -372,6 +372,31 @@ class CefBumpClassificationTests(unittest.TestCase):
             self.assertEqual(len(forge.prs), 0)
             self.assertEqual((root / "pins.json").read_text(encoding="utf-8"), original)
 
+    def test_gh_forge_dispatches_ci_for_token_created_pr_and_workflows_grant_actions_write(self):
+        gh_calls: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            gh_calls.append(list(cmd))
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+            if cmd[:3] == ["gh", "pr", "create"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/vahaah/stanene/pull/7\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_run):
+            num = cef_bump.GhForge().open_or_update_pr(
+                branch="bot/cef-patch",
+                title="chore(cef): bump",
+                body="body",
+                labels=("cef-update",),
+                auto_merge=True,
+            )
+        self.assertEqual(num, 7)
+        self.assertIn(["gh", "workflow", "run", "ci.yml", "--ref", "bot/cef-patch"], gh_calls)
+        for rel in (".github/workflows/cef-bump.yml", ".github/workflows/zed-bump.yml"):
+            text = (cef_bump.ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("actions: write", text, rel)
+
 
 if __name__ == "__main__":
     unittest.main()

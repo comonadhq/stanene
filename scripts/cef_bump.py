@@ -619,6 +619,8 @@ class GhForge:
             url = self._gh(*args).strip()
             num = int(url.rstrip("/").rsplit("/", 1)[-1])
 
+        self._gh("workflow", "run", "ci.yml", "--ref", branch)
+
         if auto_merge and not has_auto:
             proc = subprocess.run(
                 ["gh", "pr", "merge", str(num), "--auto", "--squash"],
