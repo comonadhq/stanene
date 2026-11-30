@@ -177,6 +177,11 @@ pub fn space_matches_saved(
     existing_name == saved_name && profiles::same(existing_profile, saved_profile)
 }
 
+pub fn has_pinned_url<'a>(tabs: impl IntoIterator<Item = (bool, &'a str)>, url: &str) -> bool {
+    tabs.into_iter()
+        .any(|(pinned, tab_url)| pinned && tab_url == url)
+}
+
 pub fn read_folder(
     dir: &Path,
     current_profile: Option<&Path>,
@@ -505,5 +510,16 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unpinned_today_tabs_do_not_skip_imported_pins() {
+        let tabs = [
+            (false, "https://today.example/"),
+            (true, "https://pinned.example/"),
+        ];
+        assert!(!has_pinned_url(tabs, "https://today.example/"));
+        assert!(has_pinned_url(tabs, "https://pinned.example/"));
+        assert!(!has_pinned_url(tabs, "https://new.example/"));
     }
 }

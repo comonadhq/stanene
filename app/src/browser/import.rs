@@ -488,7 +488,10 @@ impl BrowserWindow {
                 }
             }
             for pin in saved.pins {
-                if self.tabs().iter().any(|tab| tab.url == pin.url) {
+                if profile_folder::has_pinned_url(
+                    self.tabs().iter().map(|tab| (tab.pinned, tab.url.as_str())),
+                    &pin.url,
+                ) {
                     continue;
                 }
                 let folder = pin.folder.and_then(|id| folders.get(&id).copied());
