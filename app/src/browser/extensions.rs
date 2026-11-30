@@ -2162,9 +2162,10 @@ impl Hub {
         self.offer = Some(Offer::Fetching);
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let fetch_id = id.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { extensions::stage_from_store(&id) })
+                .spawn(async move { extensions::stage_from_store(&fetch_id) })
                 .await;
             this.update(cx, |this, cx| {
                 this.offer = Some(match result {
@@ -2173,6 +2174,7 @@ impl Hub {
                         skipped: Vec::new(),
                     },
                     Err(error) => {
+                        log::warn!("could not stage extension {id}: {error}");
                         // The page's button only says to try again.
                         if from_page {
                             this.toast(format!("Could not add that: {error}"), cx);

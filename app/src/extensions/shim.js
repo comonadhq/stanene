@@ -343,6 +343,9 @@
         return native(id, ...args);
       });
     }
+    if (typeof management.getAll !== 'function') {
+      api(management, 'getAll', async () => []);
+    }
   }
 
   if (windows) {
