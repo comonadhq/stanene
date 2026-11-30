@@ -1,0 +1,94 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base
+  title="Known limits - Stanene Browser"
+  description="Current platform, codec, security, and engine limits of Stanene Browser."
+>
+  <h1>Known limits</h1>
+  <p>
+    Stanene Browser is an active macOS fork over Chromium Embedded Framework (CEF 158) and gpui.
+    These limits apply to current signed releases.
+  </p>
+
+  <h2>Media codecs and floating video</h2>
+  <ul>
+    <li>
+      <strong>Stock CEF builds:</strong> Public releases built with stock CEF support open codecs
+      (VP9, AV1, Opus, MP3) and do not include proprietary H.264, AAC, or HEVC decoders, nor
+      the custom CEF floating-video patch. Sites that serve only MP4/H.264 will not play until
+      a codec CEF build ships (see
+      <a href="https://github.com/vahaah/stanene/blob/main/docs/codecs.md">docs/codecs.md</a>).
+    </li>
+    <li>
+      <strong>DRM streaming:</strong> Widevine is not bundled. Supported streaming sites open in
+      macOS WebKit for FairPlay playback, using separate site sign-ins and no Chrome extensions.
+    </li>
+  </ul>
+
+  <h2>Phishing and malware protection</h2>
+  <ul>
+    <li>
+      <strong>No Google Safe Browsing:</strong> Stanene Browser ships with no Google Safe
+      Browsing API key and performs no Safe Browsing network lookups, so the browser does not show
+      built-in phishing or malware interstitials.
+    </li>
+    <li>
+      <strong>Recommended mitigations:</strong> Install
+      <a href="https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh">uBlock Origin Lite</a>
+      and configure a filtering DNS resolver such as Quad9 in macOS System Settings.
+    </li>
+  </ul>
+
+  <h2>Passkeys and WebAuthn</h2>
+  <ul>
+    <li>
+      <strong>Passkeys unavailable:</strong> Platform passkeys (iCloud Keychain and Touch ID) and
+      WebAuthn security keys do not work yet. Enabling them requires Apple's browser entitlement
+      and a bridge for Alloy-style CEF pages (see
+      <a href="https://github.com/vahaah/stanene/blob/main/docs/passkeys.md">docs/passkeys.md</a>).
+    </li>
+  </ul>
+
+  <h2>Engine and site behavior</h2>
+  <ul>
+    <li>
+      <strong>Chrome internal pages:</strong> Windowed macOS pages use CEF Alloy style, so
+      <code>chrome://settings</code>, <code>chrome://history</code>, and other
+      <code>chrome://</code> pages are refused. Manage extensions at
+      <code>stanene://extensions</code>.
+    </li>
+    <li>
+      <strong>Permission prompt strips:</strong> Camera, microphone, and screen sharing prompts
+      work in Stanene's own UI, while web <code>notifications</code> and
+      <code>geolocation</code> prompt strips remain unproven in automated smoke tests.
+    </li>
+    <li>
+      <strong>Crashed-tab reload:</strong> Reloading a tab after a renderer crash can leave the
+      page blank; open a new tab to recover while the fix is pending.
+    </li>
+    <li>
+      <strong>Extensions:</strong> Manifest V3 extensions are supported through Stanene's bridge.
+      Manifest V2 extensions, runtime <code>permissions.request</code> prompts beyond install
+      permissions, dynamic <code>action.setIcon</code> updates, and <code>windows.update</code>
+      moves are not supported.
+    </li>
+  </ul>
+
+  <h2>Platform and support</h2>
+  <ul>
+    <li>
+      <strong>macOS Apple Silicon only:</strong> Releases target Apple Silicon Macs running
+      macOS 14 or later. Windows and Linux are not supported.
+    </li>
+    <li>
+      <strong>Crash reports and support:</strong> Stanene runs no background crash or analytics
+      service. After a crash, choose <strong>Report...</strong> to review and email the crash report
+      to <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a>, use
+      <strong>Help &gt; Send Feedback...</strong>, or open an issue at
+      <a href="https://github.com/vahaah/stanene/issues">github.com/vahaah/stanene/issues</a>.
+      For security vulnerabilities, see <a href="/privacy">Privacy</a> or email
+      <a href="mailto:security@comonad.co.uk">security@comonad.co.uk</a>.
+    </li>
+  </ul>
+</Base>

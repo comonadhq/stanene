@@ -2,16 +2,51 @@
 import Base from '../layouts/Base.astro';
 ---
 <Base
-  title="Privacy — Stanene Browser"
-  description="Stanene Browser privacy statement."
+  title="Privacy - Stanene Browser"
+  description="Stanene Browser privacy statement, crash reporting, and contact addresses."
 >
   <h1>Privacy</h1>
   <p>
-    Stanene Browser ships with telemetry turned off and collects no browsing history,
-    analytics, or crash reports.
+    Stanene Browser ships with telemetry turned off and runs no analytics, usage-count,
+    or background crash-reporting service. It collects no browsing history, search queries,
+    or unique device identifiers.
   </p>
+
+  <h2>Opt-in crash reports and feedback</h2>
   <p>
-    Contact <a href="mailto:security@comonad.co.uk">security@comonad.co.uk</a> or use
-    GitHub security advisories for security reports.
+    Nothing leaves your Mac automatically. If Stanene Browser crashes, the next launch offers
+    <strong>Report...</strong>, which opens an email draft to
+    <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a> with the local panic log or
+    macOS <code>.ips</code> report attached so you can inspect or remove it before sending.
+    <strong>Help &gt; Send Feedback...</strong> works the same way and replaces your home
+    folder path with <code>~</code> in the attached log.
+  </p>
+
+  <h2>Network requests made by the browser</h2>
+  <ul>
+    <li>
+      <strong>Software updates:</strong> Signed releases check
+      <code>https://stanene.comonad.co.uk/updates/appcast.xml</code> through Sparkle for signed
+      update metadata.
+    </li>
+    <li>
+      <strong>Safe Browsing:</strong> Google Safe Browsing is off, so the browser sends no URLs
+      or URL hashes to Google. See <a href="/known-limits">Known limits</a> for local filtering
+      recommendations.
+    </li>
+    <li>
+      <strong>Extensions and agents:</strong> Installed extensions and external local MCP agents
+      operate under their own policies.
+    </li>
+  </ul>
+
+  <h2>Contact</h2>
+  <p>
+    Send support, feedback, or opt-in crash reports to
+    <a href="mailto:hello@comonad.co.uk">hello@comonad.co.uk</a> or open an issue on
+    <a href="https://github.com/vahaah/stanene/issues">GitHub</a>.
+    Report security vulnerabilities privately through
+    <a href="https://github.com/vahaah/stanene/security/advisories/new">GitHub Security Advisories</a>
+    or <a href="mailto:security@comonad.co.uk">security@comonad.co.uk</a>.
   </p>
 </Base>
