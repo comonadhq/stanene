@@ -1,12 +1,15 @@
 import datetime
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cef_bump
+import cef_watch
 
 BASE_PINS = {
     "cef_crate": "158.0.0+158.0.6",
@@ -16,6 +19,10 @@ BASE_PINS = {
     "chromium_version": "158.0.8127.89",
     "zed_rev": "ef075910c99ce2c8fd07da4174e7c3bb71513f35",
 }
+
+
+def _git(cwd: pathlib.Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 class CefBumpClassificationTests(unittest.TestCase):
@@ -39,21 +46,37 @@ class CefBumpClassificationTests(unittest.TestCase):
         self.assertEqual(actions[0].details["chrome_version"], "158.0.8127.90")
         self.assertFalse(actions[0].details["escalate"])
 
-    def test_chrome_gap_escalates_on_day_8_as_security_issue(self):
+    def test_chrome_gap_escalates_on_day_8_and_dedups_via_marker(self):
         ts = "2026-11-24T18:32:00Z"
+        day_5 = datetime.datetime(2026, 11, 29, 19, 0, tzinfo=datetime.UTC)
         day_8 = datetime.datetime(2026, 12, 2, 19, 0, tzinfo=datetime.UTC)
-        actions = cef_bump.classify(
-            BASE_PINS,
-            index={"macosarm64": {"versions": []}},
-            crate={"versions": [{"num": "158.0.0+158.0.6", "yanked": False}]},
-            chrome_stable=[],
-            chrome_extended=[{"version": "158.0.8127.90", "time": ts}],
-            now=day_8,
-        )
-        self.assertEqual(len(actions), 1)
-        self.assertEqual(actions[0].kind, "chrome-gap")
-        self.assertTrue(actions[0].details["escalate"])
-        self.assertIn("security", actions[0].labels)
+        forge = cef_bump.DryRunForge()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "pins.json").write_text(json.dumps(BASE_PINS), encoding="utf-8")
+            a1 = cef_bump.classify(
+                BASE_PINS,
+                index={"macosarm64": {"versions": []}},
+                crate={"versions": [{"num": "158.0.0+158.0.6", "yanked": False}]},
+                chrome_stable=[],
+                chrome_extended=[{"version": "158.0.8127.90", "time": ts}],
+                now=day_5,
+            )
+            cef_bump.execute_actions(root, BASE_PINS, a1, forge, dry_run=True)
+            a2 = cef_bump.classify(
+                BASE_PINS,
+                index={"macosarm64": {"versions": []}},
+                crate={"versions": [{"num": "158.0.0+158.0.6", "yanked": False}]},
+                chrome_stable=[],
+                chrome_extended=[{"version": "158.0.8127.91", "time": ts}],
+                now=day_8,
+            )
+            cef_bump.execute_actions(root, BASE_PINS, a2, forge, dry_run=True)
+        self.assertEqual(len(forge.issues), 1)
+        self.assertIn("security", forge.issues[0]["labels"])
+        self.assertIn("cef-update", forge.issues[0]["labels"])
+        self.assertEqual(forge.issues[0]["search_label"], "cef-update")
+        self.assertIn("<!-- stanene-bot:chrome-gap:158 -->", forge.issues[0]["body"])
 
     def test_major_160_crate_opens_level_b_with_auto_merge_off(self):
         now = datetime.datetime(2026, 12, 10, 0, 0, tzinfo=datetime.UTC)
@@ -87,7 +110,7 @@ class CefBumpClassificationTests(unittest.TestCase):
         self.assertFalse(major[0].auto_merge)
         self.assertIn("needs-human-review", major[0].labels)
 
-    def test_patch_crate_opens_level_a_with_auto_merge_on(self):
+    def test_patch_crate_opens_level_a_pr_branch_and_updates_pins(self):
         now = datetime.datetime(2026, 12, 1, 0, 0, tzinfo=datetime.UTC)
         actions = cef_bump.classify(
             BASE_PINS,
@@ -113,29 +136,95 @@ class CefBumpClassificationTests(unittest.TestCase):
             chrome_extended=[],
             now=now,
         )
-        patches = [a for a in actions if a.kind == "crate-patch"]
-        self.assertEqual(len(patches), 1)
-        self.assertEqual(patches[0].level, "a")
-        self.assertTrue(patches[0].auto_merge)
-        self.assertEqual(patches[0].details["cef_short_commit"], "1112223")
-
-    def test_red_main_after_bot_merge_opens_one_revert_pr(self):
         forge = cef_bump.DryRunForge()
-        num = cef_bump.check_main_revert(
-            forge,
-            [
-                {
-                    "conclusion": "failure",
-                    "headSha": "a" * 40,
-                    "headBranch": "bot/cef-patch",
-                    "commitMessage": "chore(cef): bump cef crate to 158.1.0+158.0.8",
-                    "url": "https://github.com/vahaah/stanene/actions/runs/1",
-                }
-            ],
-        )
-        self.assertEqual(num, 1)
-        self.assertEqual(len(forge.reverts), 1)
-        self.assertEqual(forge.reverts[0]["sha"], "a" * 40)
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            bare = t / "origin.git"
+            work = t / "work"
+            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "clone", "-q", str(bare), str(work))
+            _git(work, "checkout", "-q", "-b", "main")
+            (work / "pins.json").write_text(json.dumps(BASE_PINS, indent=2) + "\n", encoding="utf-8")
+            _git(work, "add", "pins.json")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init")
+            _git(work, "push", "-q", "-u", "origin", "main")
+
+            res = cef_bump.execute_actions(
+                work,
+                BASE_PINS,
+                actions,
+                forge,
+                dry_run=False,
+                commit_and_push=True,
+                run_cargo_update=False,
+                commit_map={"1112223": "c" * 40},
+            )
+            self.assertEqual(len(res), 1)
+            self.assertEqual(res[0]["branch"], "bot/cef-patch")
+            self.assertEqual(len(forge.prs), 1)
+            self.assertTrue(forge.prs[0]["auto_merge"])
+            pushed = _git(bare, "show", "refs/heads/bot/cef-patch:pins.json")
+            self.assertEqual(json.loads(pushed)["cef_crate"], "158.1.0+158.0.8")
+            self.assertEqual(json.loads(pushed)["cef_commit"], "c" * 40)
+
+    def test_red_main_after_bot_or_sync_merge_opens_one_revert_pr(self):
+        for msg in ("chore(cef): bump cef crate to 158.1.0+158.0.8", "Sync upstream 1234567"):
+            forge = cef_bump.DryRunForge()
+            num = cef_bump.check_main_revert(
+                forge,
+                [
+                    {
+                        "conclusion": "failure",
+                        "headSha": "a" * 40,
+                        "headBranch": "main",
+                        "commitMessage": msg,
+                        "url": "https://github.com/vahaah/stanene/actions/runs/1",
+                    }
+                ],
+            )
+            self.assertEqual(num, 1, msg)
+            self.assertEqual(len(forge.reverts), 1)
+            self.assertEqual(forge.reverts[0]["sha"], "a" * 40)
+
+    def test_revert_commit_handles_both_regular_and_merge_commits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            bare = t / "origin.git"
+            work = t / "work"
+            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "clone", "-q", str(bare), str(work))
+            _git(work, "checkout", "-q", "-b", "main")
+            (work / "a.txt").write_text("base\n", encoding="utf-8")
+            _git(work, "add", "a.txt")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "base")
+
+            _git(work, "checkout", "-q", "-b", "sync/upstream")
+            (work / "a.txt").write_text("upstream\n", encoding="utf-8")
+            _git(work, "add", "a.txt")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "upstream change")
+            _git(work, "checkout", "-q", "main")
+            _git(
+                work,
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "merge",
+                "--no-ff",
+                "-m",
+                "Sync upstream",
+                "sync/upstream",
+            )
+            merge_sha = _git(work, "rev-parse", "HEAD")
+            _git(work, "push", "-q", "-u", "origin", "main")
+
+            branch = cef_bump.revert_commit_on_branch(work, merge_sha)
+            self.assertEqual(branch, f"bot/revert-{merge_sha[:7]}")
+            self.assertEqual((work / "a.txt").read_text(encoding="utf-8"), "base\n")
+
+    def test_all_unreachable_feeds_exit_non_zero(self):
+        with mock.patch.object(cef_watch, "fetch_json", return_value=None):
+            self.assertEqual(cef_bump.main(["--dry-run"]), 1)
 
     def test_apply_pin_update_writes_single_source_and_cargo_major(self):
         with tempfile.TemporaryDirectory() as tmp:

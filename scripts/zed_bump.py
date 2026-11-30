@@ -7,6 +7,7 @@ import argparse
 import dataclasses
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,8 @@ from typing import Any
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ZED_URL = "https://github.com/zed-industries/zed.git"
 BRANCH = "bot/zed-bump"
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+ISSUE_MARKER = "<!-- stanene-bot:zed-bump -->"
 
 
 @dataclasses.dataclass
@@ -24,6 +27,12 @@ class ZedBumpResult:
     pr_number: int | None = None
     issue_number: int | None = None
     rejected_patches: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+
+
+def validate_target_rev(target_rev: str) -> str:
+    if not isinstance(target_rev, str) or not HEX40.match(target_rev):
+        raise ValueError(f"target_rev must be a 40-char lowercase hex SHA, got {target_rev!r}")
+    return target_rev
 
 
 def gpui_patches(root: pathlib.Path) -> list[pathlib.Path]:
@@ -39,7 +48,7 @@ def resolve_remote_head(repo_url: str = ZED_URL, ref: str = "HEAD") -> str:
     ).stdout.strip()
     if not out:
         raise RuntimeError(f"could not resolve {ref} from {repo_url}")
-    return out.splitlines()[0].split()[0]
+    return validate_target_rev(out.splitlines()[0].split()[0])
 
 
 def test_apply_patches(
@@ -48,6 +57,9 @@ def test_apply_patches(
     patches: list[pathlib.Path],
 ) -> list[tuple[str, str]]:
     """Clone zed_source at target_rev and try git apply --3way for every gpui patch."""
+    validate_target_rev(target_rev)
+    if not patches:
+        raise RuntimeError("no patches/gpui-*.patch files found")
     rejected: list[tuple[str, str]] = []
     with tempfile.TemporaryDirectory(prefix="stanene-zed-bump-") as tmp:
         dest = pathlib.Path(tmp) / "zed"
@@ -58,7 +70,7 @@ def test_apply_patches(
         subprocess.run(["git", "-C", str(dest), "checkout", "--quiet", target_rev], check=True)
         for patch in patches:
             proc = subprocess.run(
-                ["git", "-C", str(dest), "apply", "--3way", str(patch)],
+                ["git", "-C", str(dest), "apply", "--3way", str(patch.resolve())],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -68,6 +80,11 @@ def test_apply_patches(
                 rejected.append((patch.name, detail))
                 subprocess.run(
                     ["git", "-C", str(dest), "reset", "--hard", target_rev],
+                    check=False,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(dest), "clean", "-fd"],
                     check=False,
                     capture_output=True,
                 )
@@ -81,7 +98,10 @@ def run_zed_bump(
     forge: Any,
     *,
     write_pins: bool = True,
+    commit_and_push: bool = False,
+    base_ref: str = "origin/main",
 ) -> ZedBumpResult:
+    validate_target_rev(target_rev)
     pins_path = root / "pins.json"
     pins = json.loads(pins_path.read_text(encoding="utf-8"))
     current = pins["zed_rev"]
@@ -89,6 +109,9 @@ def run_zed_bump(
         return ZedBumpResult(status="up-to-date", target_rev=target_rev)
 
     patches = gpui_patches(root)
+    if not patches:
+        raise RuntimeError(f"no patches/gpui-*.patch files found in {root}")
+
     rejected = test_apply_patches(zed_source, target_rev, patches)
     if rejected:
         sections = [f"### `{name}`\n\n```\n{detail}\n```" for name, detail in rejected]
@@ -101,6 +124,8 @@ def run_zed_bump(
             title=f"Zed bump blocked at {target_rev[:12]}",
             body=body,
             labels=("zed-bump", "engine-change"),
+            marker=ISSUE_MARKER,
+            search_label="zed-bump",
         )
         return ZedBumpResult(
             status="rejected",
@@ -109,13 +134,22 @@ def run_zed_bump(
             rejected_patches=rejected,
         )
 
-    if write_pins:
+    title = f"chore(zed): bump vendored gpui to {target_rev[:12]}"
+    if commit_and_push:
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import cef_bump
+
+        cef_bump.git_checkout_branch(root, BRANCH, base_ref=base_ref)
+        pins["zed_rev"] = target_rev
+        pins_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
+        cef_bump.git_commit_and_push(root, BRANCH, ["pins.json"], title)
+    elif write_pins:
         pins["zed_rev"] = target_rev
         pins_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
 
     pr = forge.open_or_update_pr(
         branch=BRANCH,
-        title=f"chore(zed): bump vendored gpui to {target_rev[:12]}",
+        title=title,
         body=(
             f"Updates `pins.json` `zed_rev` from `{current}` to `{target_rev}`.\n"
             f"All {len(patches)} `patches/gpui-*.patch` files applied cleanly with `git apply --3way`."
@@ -137,9 +171,21 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import cef_bump
 
-    target_rev = args.target_rev or resolve_remote_head(args.zed_repo)
-    forge = cef_bump.DryRunForge() if args.dry_run else cef_bump.GhForge()
-    res = run_zed_bump(args.root, args.zed_repo, target_rev, forge, write_pins=not args.dry_run)
+    try:
+        target_rev = validate_target_rev(args.target_rev) if args.target_rev else resolve_remote_head(args.zed_repo)
+    except ValueError as exc:
+        print(f"zed-bump: error: {exc}", file=sys.stderr)
+        return 1
+
+    forge: Any = cef_bump.DryRunForge() if args.dry_run else cef_bump.GhForge(args.root)
+    res = run_zed_bump(
+        args.root,
+        args.zed_repo,
+        target_rev,
+        forge,
+        write_pins=not args.dry_run,
+        commit_and_push=not args.dry_run,
+    )
     print(f"zed-bump: status={res.status} target={res.target_rev[:12]} pr={res.pr_number} issue={res.issue_number}")
     return 0
 

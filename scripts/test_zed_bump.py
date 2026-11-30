@@ -48,7 +48,7 @@ class ZedBumpTests(unittest.TestCase):
         patch = (
             "diff --git a/crates/gpui_macos/src/window.rs b/crates/gpui_macos/src/window.rs\n"
             "--- a/crates/gpui_macos/src/window.rs\n"
-            "+++ b/crates/gpui_macos/src/window.rs\n"
+            "+++ a/crates/gpui_macos/src/window.rs\n"
             "@@ -1,4 +1,5 @@\n"
             " fn open() {\n"
             "     let a = 1;\n"
@@ -69,6 +69,24 @@ class ZedBumpTests(unittest.TestCase):
             self.assertEqual(len(forge.issues), 0)
             self.assertEqual(json.loads((root / "pins.json").read_text())["zed_rev"], clean_sha)
 
+    def test_commit_and_push_writes_bot_zed_bump_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            root, zed, clean_sha, _ = self._make_fixture(t)
+            bare = t / "origin.git"
+            _git(t, "init", "-q", "--bare", str(bare))
+            _git(root, "init", "-q", "-b", "main")
+            _git(root, "remote", "add", "origin", str(bare))
+            _git(root, "add", ".")
+            _git(root, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init")
+            _git(root, "push", "-q", "-u", "origin", "main")
+
+            forge = cef_bump.DryRunForge()
+            res = zed_bump.run_zed_bump(root, str(zed), clean_sha, forge, commit_and_push=True)
+            self.assertEqual(res.status, "pr-opened")
+            pushed = _git(bare, "show", f"refs/heads/{zed_bump.BRANCH}:pins.json")
+            self.assertEqual(json.loads(pushed)["zed_rev"], clean_sha)
+
     def test_conflicting_patch_opens_one_issue_and_zero_prs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, zed, _, conflict_sha = self._make_fixture(pathlib.Path(tmp))
@@ -78,6 +96,20 @@ class ZedBumpTests(unittest.TestCase):
             self.assertEqual(len(forge.prs), 0)
             self.assertEqual(len(forge.issues), 1)
             self.assertIn("gpui-bare-popups.patch", forge.issues[0]["body"])
+            self.assertIn(zed_bump.ISSUE_MARKER, forge.issues[0]["body"])
+
+    def test_rejects_invalid_target_rev_and_empty_patches(self):
+        for bad in ("--upload-pack=evil", "deadbeef", "g" * 40):
+            with self.assertRaises(ValueError):
+                zed_bump.validate_target_rev(bad)
+        self.assertEqual(zed_bump.main(["--target-rev=--evil", "--dry-run"]), 1)
+        self.assertEqual(zed_bump.main(["--target-rev", "deadbeef", "--dry-run"]), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "patches").mkdir()
+            (root / "pins.json").write_text(json.dumps({"zed_rev": "a" * 40}), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                zed_bump.run_zed_bump(root, str(root), "b" * 40, cef_bump.DryRunForge())
 
 
 if __name__ == "__main__":
