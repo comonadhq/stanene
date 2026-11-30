@@ -615,7 +615,7 @@ fn installed_dirs_in_with(
         }
         if !is_core(dir) {
             if let Ok(manifest) = read_manifest(dir) {
-                if let Some(permission) = blocked_permission(&manifest) {
+                if let Some(permission) = forbidden_loaded_permission(&manifest) {
                     log::error!(
                         "ignored the extension folder {}: permission {permission:?} is not allowed",
                         dir.display()
@@ -994,20 +994,41 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-const BLOCKED_PERMISSIONS: &[&str] = &["management", "debugger"];
+const BLOCKED_PERMISSIONS: &[&str] = &["debugger"];
+const STRIPPED_PERMISSIONS: &[&str] = &["management"];
 
-fn blocked_permission(manifest: &Map<String, Value>) -> Option<&'static str> {
+fn permission_in(manifest: &Map<String, Value>, list: &[&'static str]) -> Option<&'static str> {
     for key in ["permissions", "optional_permissions"] {
         let Some(items) = manifest.get(key).and_then(Value::as_array) else {
             continue;
         };
         for item in items.iter().filter_map(Value::as_str) {
-            if let Some(blocked) = BLOCKED_PERMISSIONS.iter().find(|&&name| name == item) {
-                return Some(blocked);
+            if let Some(found) = list.iter().find(|&&name| name == item) {
+                return Some(found);
             }
         }
     }
     None
+}
+
+fn blocked_permission(manifest: &Map<String, Value>) -> Option<&'static str> {
+    permission_in(manifest, BLOCKED_PERMISSIONS)
+}
+
+fn forbidden_loaded_permission(manifest: &Map<String, Value>) -> Option<&'static str> {
+    permission_in(manifest, BLOCKED_PERMISSIONS)
+        .or_else(|| permission_in(manifest, STRIPPED_PERMISSIONS))
+}
+
+fn strip_permissions(manifest: &mut Map<String, Value>) {
+    for key in ["permissions", "optional_permissions"] {
+        if let Some(items) = manifest.get_mut(key).and_then(Value::as_array_mut) {
+            items.retain(|item| {
+                item.as_str()
+                    .is_none_or(|name| !STRIPPED_PERMISSIONS.contains(&name))
+            });
+        }
+    }
 }
 
 fn find_tag_end(lower: &[u8], tag: &[u8]) -> Option<usize> {
@@ -1160,6 +1181,7 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
     }
 
     require_native_messaging(&mut manifest);
+    strip_permissions(&mut manifest);
     if active_tab_needs_every_site(&manifest) {
         let hosts = manifest
             .entry("host_permissions")
@@ -1781,9 +1803,8 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
 
         for (field, perm) in [
-            ("permissions", "management"),
-            ("optional_permissions", "management"),
             ("permissions", "debugger"),
+            ("optional_permissions", "debugger"),
         ] {
             let blocked = scratch(&format!("blocked-{field}-{perm}"));
             fs::write(
@@ -1797,6 +1818,67 @@ mod tests {
             assert!(err.contains(perm), "{err}");
             fs::remove_dir_all(&blocked).ok();
         }
+    }
+
+    #[test]
+    fn management_permission_is_stripped_instead_of_blocking_install() {
+        let dir = scratch("strip-management");
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{"manifest_version":3,"name":"PassMgr","version":"1","permissions":["tabs","management","nativeMessaging"],"optional_permissions":["management","clipboardWrite"]}"#,
+        )
+        .unwrap();
+        add_bridge(&dir, None).unwrap();
+        let manifest = read_manifest(&dir).unwrap();
+        let perms = strings(&manifest, "permissions");
+        assert!(perms.contains(&"tabs".to_string()));
+        assert!(perms.contains(&"nativeMessaging".to_string()));
+        assert!(!perms.contains(&"management".to_string()));
+        let optional = strings(&manifest, "optional_permissions");
+        assert!(optional.contains(&"clipboardWrite".to_string()));
+        assert!(!optional.contains(&"management".to_string()));
+        assert!(forbidden_loaded_permission(&manifest).is_none());
+        let original = read_original_manifest(&dir).unwrap();
+        assert!(forbidden_loaded_permission(&original) == Some("management"));
+        let info = info(&dir).unwrap();
+        assert!(!info.abilities.contains(&"manage your other extensions"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn loaded_extensions_still_refuse_management_and_debugger_on_disk() {
+        let root = scratch("refuse-loaded-priv");
+        let core = root.join(CORE_DIR);
+        extension_folder(&core, "1");
+        let mut record = Map::new();
+        for (name, perm) in [
+            ("tampered-mgmt", "management"),
+            ("tampered-dbg", "debugger"),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("manifest.json"),
+                format!(r#"{{"manifest_version":3,"name":"{name}","version":"1","permissions":["{perm}"]}}"#),
+            )
+            .unwrap();
+            record.insert(name.into(), json!({ "version": "1" }));
+        }
+        let clean = root.join("stripped-mgmt");
+        fs::create_dir_all(&clean).unwrap();
+        fs::write(
+            clean.join("manifest.json"),
+            r#"{"manifest_version":3,"name":"Clean","version":"1","permissions":["management","tabs"]}"#,
+        )
+        .unwrap();
+        add_bridge(&clean, None).unwrap();
+        record.insert("stripped-mgmt".into(), json!({ "version": "1" }));
+        write_installed(&root, record).unwrap();
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |_| true),
+            [core, clean]
+        );
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
