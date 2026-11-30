@@ -767,9 +767,21 @@ def execute_actions(
                 results.append({"kind": action.kind, "branch": branch, "status": "preserved"})
                 continue
 
+            current_pins = pins
             if not dry_run:
                 if commit_and_push:
                     git_checkout_branch(root, branch, base_ref=base_ref)
+                    current_pins = json.loads((root / "pins.json").read_text(encoding="utf-8"))
+                    base_major = cef_watch.numbers(current_pins["cef_version"])[0]
+                    target_major = cef_watch.numbers(cef_version)[0]
+                    is_upgrade = (
+                        (target_major > base_major if is_major else target_major == base_major)
+                        and _crate_key(cef_crate) > _crate_key(current_pins["cef_crate"])
+                        and (cef_version == current_pins["cef_version"] or cef_commit != current_pins["cef_commit"])
+                    )
+                    if not is_upgrade:
+                        results.append({"kind": action.kind, "branch": branch, "status": "stale-target"})
+                        continue
                 apply_pin_update(
                     root,
                     cef_crate=cef_crate,
@@ -789,9 +801,9 @@ def execute_actions(
 
             body = (
                 f"Automated CEF bump (`{action.kind}`, level `{action.level}`).\n\n"
-                f"- `cef_crate`: `{pins['cef_crate']}` -> `{cef_crate}`\n"
-                f"- `cef_version`: `{pins['cef_version']}` -> `{cef_version}`\n"
-                f"- `chromium_version`: `{pins['chromium_version']}` -> `{chromium_version}`\n"
+                f"- `cef_crate`: `{current_pins['cef_crate']}` -> `{cef_crate}`\n"
+                f"- `cef_version`: `{current_pins['cef_version']}` -> `{cef_version}`\n"
+                f"- `chromium_version`: `{current_pins['chromium_version']}` -> `{chromium_version}`\n"
                 f"- `cef_commit`: `{cef_commit}`\n"
             )
             num = forge.open_or_update_pr(

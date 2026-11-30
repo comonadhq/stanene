@@ -397,6 +397,73 @@ class CefBumpClassificationTests(unittest.TestCase):
             text = (cef_bump.ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("actions: write", text, rel)
 
+    def test_skips_stale_cef_target_after_concurrent_base_upgrade(self):
+        now = datetime.datetime(2026, 12, 1, 0, 0, tzinfo=datetime.UTC)
+        actions = cef_bump.classify(
+            BASE_PINS,
+            index={
+                "macosarm64": {
+                    "versions": [
+                        {
+                            "channel": "stable",
+                            "cef_version": "158.0.8+g1112223+chromium-158.0.8127.95",
+                            "chromium_version": "158.0.8127.95",
+                            "files": [{"last_modified": "2026-11-30T05:00:00Z"}],
+                        }
+                    ]
+                }
+            },
+            crate={
+                "versions": [
+                    {"num": "158.1.0+158.0.8", "yanked": False},
+                    {"num": "158.0.0+158.0.6", "yanked": False},
+                ]
+            },
+            chrome_stable=[],
+            chrome_extended=[],
+            now=now,
+        )
+        forge = cef_bump.DryRunForge()
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            bare = t / "origin.git"
+            work = t / "work"
+            other = t / "other"
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
+            _git(t, "clone", "-q", str(bare), str(work))
+            _git(work, "checkout", "-q", "-b", "main")
+            (work / "pins.json").write_text(json.dumps(BASE_PINS, indent=2) + "\n", encoding="utf-8")
+            _git(work, "add", "pins.json")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init")
+            _git(work, "push", "-q", "-u", "origin", "main")
+
+            _git(t, "clone", "-q", str(bare), str(other))
+            newer = {
+                **BASE_PINS,
+                "cef_crate": "158.2.0+158.0.9",
+                "cef_version": "158.0.9",
+                "cef_commit": "e" * 40,
+                "chromium_version": "158.0.8127.99",
+            }
+            (other / "pins.json").write_text(json.dumps(newer, indent=2) + "\n", encoding="utf-8")
+            _git(other, "add", "pins.json")
+            _git(other, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "newer cef")
+            _git(other, "push", "-q", "origin", "main")
+
+            res = cef_bump.execute_actions(
+                work,
+                BASE_PINS,
+                actions,
+                forge,
+                dry_run=False,
+                commit_and_push=True,
+                run_cargo_update=False,
+                commit_map={"1112223": "c" * 40},
+            )
+            self.assertEqual(res, [{"kind": "crate-patch", "branch": "bot/cef-patch", "status": "stale-target"}])
+            self.assertEqual(len(forge.prs), 0)
+            self.assertEqual(_git(bare, "for-each-ref", "refs/heads/bot/cef-patch"), "")
+
 
 if __name__ == "__main__":
     unittest.main()
