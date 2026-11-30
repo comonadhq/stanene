@@ -95,6 +95,15 @@ def check_unique_contexts(patch_text: str, file_contents: dict[str, str]) -> lis
     return errors
 
 
+def _cache_file_path(
+    cache_dir: pathlib.Path, kind: str, revision: str, rel_path: str
+) -> pathlib.Path:
+    rel = pathlib.PurePosixPath(rel_path)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"unsafe relative patch path: {rel_path}")
+    return cache_dir / kind / revision / pathlib.Path(*rel.parts)
+
+
 def fetch_cef_file(cef_commit: str, rel_path: str, timeout: int = 30) -> str:
     url = f"https://raw.githubusercontent.com/chromiumembedded/cef/{cef_commit}/{rel_path}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -119,12 +128,14 @@ def verify_patches(
     chromium_version: str,
     *,
     local_tree: pathlib.Path | None = None,
+    cache_dir: pathlib.Path | None = None,
 ) -> list[str]:
     errors: list[str] = []
     patches = sorted(patches_dir.glob("*.patch"))
     if not patches:
         return [f"no .patch files found in {patches_dir}"]
 
+    cache: dict[tuple[str, str], str] = {}
     for patch_path in patches:
         name = patch_path.name
         if name.startswith("cef-"):
@@ -138,15 +149,36 @@ def verify_patches(
         patch_text = patch_path.read_text(encoding="utf-8")
         targets = parse_patch_files(patch_text)
         contents: dict[str, str] = {}
+        revision = cef_commit if kind == "cef" else chromium_version
         for rel, _ in targets:
+            key = (kind, rel)
+            if key in cache:
+                contents[rel] = cache[key]
+                continue
             try:
                 if local_tree is not None:
                     src = local_tree / kind / rel
-                    contents[rel] = src.read_text(encoding="utf-8")
-                elif kind == "cef":
-                    contents[rel] = fetch_cef_file(cef_commit, rel)
+                    text = src.read_text(encoding="utf-8")
                 else:
-                    contents[rel] = fetch_chromium_file(chromium_version, rel)
+                    cached = (
+                        _cache_file_path(cache_dir, kind, revision, rel)
+                        if cache_dir is not None
+                        else None
+                    )
+                    if cached is not None and cached.is_file():
+                        text = cached.read_text(encoding="utf-8")
+                    else:
+                        if kind == "cef":
+                            text = fetch_cef_file(cef_commit, rel)
+                        else:
+                            text = fetch_chromium_file(chromium_version, rel)
+                        if cached is not None:
+                            cached.parent.mkdir(parents=True, exist_ok=True)
+                            tmp_file = cached.with_name(f"{cached.name}.tmp")
+                            tmp_file.write_text(text, encoding="utf-8")
+                            tmp_file.replace(cached)
+                cache[key] = text
+                contents[rel] = text
             except (OSError, ValueError) as exc:
                 errors.append(f"{name}: failed to load {kind}/{rel}: {exc}")
                 continue
@@ -181,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cef-commit", default=None)
     parser.add_argument("--chromium-version", default=None)
     parser.add_argument("--local-tree", type=pathlib.Path, default=None)
+    parser.add_argument("--cache-dir", type=pathlib.Path, default=None)
     args = parser.parse_args(argv)
 
     pins = json.loads((args.root / "pins.json").read_text(encoding="utf-8"))
@@ -191,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         cef_commit,
         chromium_version,
         local_tree=args.local_tree,
+        cache_dir=args.cache_dir,
     )
     if errors:
         for err in errors:

@@ -137,6 +137,7 @@ pub(crate) struct PageState {
     download_dir: PathBuf,
     /// Whether the page lives in an ephemeral request context.
     private: bool,
+    profile: Option<String>,
     /// Whether anything shows [`PageRequest`]s for this page. For one that
     /// has nothing to show them in, they stay with CEF: taken here, a dialog
     /// would hold the page forever. Read from CEF's IO thread too, which is
@@ -150,6 +151,7 @@ pub(crate) struct PageState {
     /// Where the main frame may go while it is held in place: see
     /// [`crate::Webview::hold_in_place`].
     held_to: RefCell<Option<String>>,
+    allowed_navigation: RefCell<Option<String>>,
     /// The password manager's offer to save a sign-in made here.
     pub(crate) passwords: super::passwords::PasswordState,
 }
@@ -160,6 +162,7 @@ impl PageState {
         context_menu: Option<ContextMenuBuilder>,
         download_dir: PathBuf,
         private: bool,
+        profile: Option<String>,
         answers_requests: bool,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -171,10 +174,12 @@ impl PageState {
             find: Cell::new(FindResult::default()),
             download_dir,
             private,
+            profile,
             answers_requests,
             save_as: RefCell::new(None),
             navigating: RefCell::new(String::new()),
             held_to: RefCell::new(None),
+            allowed_navigation: RefCell::new(None),
             passwords: Default::default(),
         })
     }
@@ -198,6 +203,10 @@ impl PageState {
     /// See [`crate::Webview::hold_in_place`].
     pub(crate) fn hold_to(&self, prefix: Option<String>) {
         *self.held_to.borrow_mut() = prefix;
+    }
+
+    pub(crate) fn allow_navigation(&self, url: &str) {
+        *self.allowed_navigation.borrow_mut() = Some(url.to_string());
     }
 
     /// Whether the main frame may go to `url` as it is held: only to the
@@ -270,7 +279,18 @@ impl PageState {
         match pending.answer {
             Answer::Dialog(callback) => match answer {
                 PageAnswer::Accept { text } => callback.cont(1, Some(&text.as_str().into())),
-                _ => callback.cont(0, None),
+                _ => {
+                    if matches!(
+                        pending.request,
+                        PageRequest::Dialog {
+                            kind: DialogKind::BeforeUnload { .. },
+                            ..
+                        }
+                    ) {
+                        self.shared.clear_history_navigation();
+                    }
+                    callback.cont(0, None);
+                }
             },
             Answer::Auth(callback) => match answer {
                 PageAnswer::Credentials { username, password } => callback.cont(
@@ -395,16 +415,43 @@ wrap_request_handler! {
             frame: Option<&mut cef::Frame>,
             request: Option<&mut Request>,
             user_gesture: ::std::os::raw::c_int,
-            _is_redirect: ::std::os::raw::c_int,
+            is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let Some(url) = request.map(|request| text(&request.url())) else {
+            let Some(request) = request else {
                 return 0;
             };
-            if frame.as_ref().is_some_and(|frame| frame.is_main() != 0) {
-                if !self.page.may_go_to(&url) {
-                    log::debug!("held in place: not going to {url}");
-                    return 1;
-                }
+            let url = text(&request.url());
+            let is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
+            let current = frame_url(frame.as_deref());
+            let protected = super::protected_extension_id();
+            let allowed = if is_main {
+                self.page.allowed_navigation.borrow_mut().take()
+            } else {
+                None
+            };
+            let allow_history = authorize_history_navigation(
+                &self.page.shared,
+                is_main,
+                request.transition_type().get_raw(),
+                is_redirect != 0,
+            );
+            if is_main && !self.page.may_go_to(&url) {
+                log::debug!("held in place: not going to {url}");
+                return 1;
+            }
+            if !may_browse_restricted(
+                protected.as_deref(),
+                &current,
+                allowed.as_deref(),
+                allow_history,
+                is_main,
+                &url,
+            ) {
+                log::warn!("blocked unauthorized navigation to restricted target");
+                log::debug!("blocked restricted navigation to {url} from {current}");
+                return 1;
+            }
+            if is_main {
                 self.page.navigating.replace(url.clone());
             }
             if crate::is_browser_url(&url) {
@@ -753,6 +800,7 @@ fn context_target(params: &ContextMenuParams) -> ContextTarget {
         suggestions: super::handlers::strings(&suggestions),
         x: params.xcoord(),
         y: params.ycoord(),
+        profile: None,
     }
 }
 
@@ -800,7 +848,8 @@ wrap_context_menu_handler! {
             else {
                 return;
             };
-            let target = context_target(params);
+            let mut target = context_target(params);
+            target.profile = self.page.profile.clone();
             // The application's, called from inside CEF, where a panic
             // cannot unwind. Without its menu, the page gets Chromium's.
             let Some(entries) = crate::panics::guard("the context menu", || build(&target)) else {
@@ -822,6 +871,10 @@ wrap_context_menu_handler! {
             command_id: ::std::os::raw::c_int,
             _event_flags: EventFlags,
         ) -> ::std::os::raw::c_int {
+            if command_id == MENU_BACK || command_id == MENU_FORWARD {
+                self.page.shared.navigate_history(command_id == MENU_FORWARD);
+                return 1;
+            }
             if command_id < MENU_USER_FIRST {
                 return 0;
             }
@@ -1063,6 +1116,71 @@ fn may_go(held: Option<&str>, showing: &str, broken: bool, url: &str) -> bool {
     page == held && (url != showing || broken)
 }
 
+fn extension_origin_matches(url: &str, ext_id: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("chrome-extension://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    host == ext_id.to_ascii_lowercase()
+}
+
+fn is_file_url(url: &str) -> bool {
+    url.get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
+}
+
+fn strip_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or_default()
+}
+
+fn matches_allowed_target(allowed: Option<&str>, target: &str) -> bool {
+    let Some(allowed) = allowed else {
+        return false;
+    };
+    strip_fragment(allowed).eq_ignore_ascii_case(strip_fragment(target))
+}
+
+fn is_history_transition_raw(transition_raw: u32, is_redirect: bool) -> bool {
+    !is_redirect && (transition_raw & TransitionType::FORWARD_BACK_FLAG.get_raw()) != 0
+}
+
+fn authorize_history_navigation(
+    shared: &Shared,
+    is_main: bool,
+    transition_raw: u32,
+    is_redirect: bool,
+) -> bool {
+    if is_main && is_history_transition_raw(transition_raw, is_redirect) {
+        shared.take_history_navigation()
+    } else {
+        false
+    }
+}
+
+fn may_browse_restricted(
+    protected_ext_id: Option<&str>,
+    current_frame_url: &str,
+    allowed_browser_url: Option<&str>,
+    allow_history: bool,
+    is_main_frame: bool,
+    target_url: &str,
+) -> bool {
+    if let Some(ext_id) = protected_ext_id {
+        if extension_origin_matches(target_url, ext_id) {
+            return extension_origin_matches(current_frame_url, ext_id)
+                || (is_main_frame
+                    && (allow_history || matches_allowed_target(allowed_browser_url, target_url)));
+        }
+    }
+    if is_file_url(target_url) {
+        return is_file_url(current_frame_url)
+            || (is_main_frame
+                && (allow_history || matches_allowed_target(allowed_browser_url, target_url)));
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,5 +1250,88 @@ mod tests {
             crash_kind(TerminationStatus::ABNORMAL_TERMINATION),
             CrashKind::Crashed
         );
+    }
+
+    #[test]
+    fn restricted_navigations_require_browser_or_same_origin() {
+        let core = Some("akjfmjihmdnkfggmojenmphcmjokccmj");
+        let settings =
+            "chrome-extension://akjfmjihmdnkfggmojenmphcmjokccmj/stanene_bridge/settings.html";
+        let web = "https://example.com/";
+        assert!(!may_browse_restricted(
+            core, web, None, false, true, settings
+        ));
+        assert!(!may_browse_restricted(
+            core,
+            "chrome-extension://otherextensionidotherextensionid/page.html",
+            None,
+            false,
+            true,
+            settings
+        ));
+        assert!(!may_browse_restricted(
+            core,
+            web,
+            Some(settings),
+            false,
+            false,
+            settings
+        ));
+        assert!(may_browse_restricted(
+            core,
+            web,
+            Some(settings),
+            false,
+            true,
+            settings
+        ));
+        assert!(may_browse_restricted(
+            core, settings, None, false, true, settings
+        ));
+        assert!(may_browse_restricted(core, web, None, true, true, settings));
+        assert!(!may_browse_restricted(
+            core,
+            web,
+            None,
+            false,
+            true,
+            "file:///etc/passwd"
+        ));
+        assert!(may_browse_restricted(
+            core,
+            web,
+            Some("file:///tmp/a.html"),
+            false,
+            true,
+            "file:///tmp/a.html"
+        ));
+        assert!(may_browse_restricted(
+            core,
+            web,
+            None,
+            false,
+            true,
+            "https://rust-lang.org/"
+        ));
+    }
+
+    #[test]
+    fn history_authorization_requires_main_frame_non_redirect_history_transition() {
+        let shared = Shared::new("https://example.com/".into());
+        let link = TransitionType::LINK.get_raw();
+        let history = link | TransitionType::FORWARD_BACK_FLAG.get_raw();
+
+        shared.allow_history_navigation();
+        assert!(!authorize_history_navigation(&shared, true, link, false));
+        assert!(!authorize_history_navigation(&shared, true, history, true));
+        assert!(!authorize_history_navigation(
+            &shared, false, history, false
+        ));
+        assert!(authorize_history_navigation(&shared, true, history, false));
+        assert!(!authorize_history_navigation(&shared, true, history, false));
+
+        shared.allow_history_navigation();
+        shared.clear_history_navigation();
+        assert!(!authorize_history_navigation(&shared, true, history, false));
     }
 }

@@ -3,6 +3,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_cef_patches
@@ -105,6 +106,40 @@ class CheckCefPatchesTests(unittest.TestCase):
                 )
             finally:
                 os.chdir(prev)
+            self.assertEqual(errors, [])
+
+    def test_cache_dir_serves_pinned_files_without_network(self):
+        source = (
+            "class ManagePasswordsUIController {\n"
+            "  void Init();\n"
+            "  void OnPasswordSubmitted();\n"
+            "  void End();\n"
+            "};\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            patches = root / "patches"
+            patches.mkdir()
+            (patches / "chromium-seam.patch").write_text(SAMPLE_PATCH, encoding="utf-8")
+            cache_dir = root / "cache"
+
+            with mock.patch.object(
+                check_cef_patches, "fetch_chromium_file", return_value=source
+            ) as fetch_mock:
+                errors = check_cef_patches.verify_patches(
+                    patches, "0" * 40, "158.0.8127.89", cache_dir=cache_dir
+                )
+            self.assertEqual(errors, [])
+            self.assertEqual(fetch_mock.call_count, 1)
+
+            with mock.patch.object(
+                check_cef_patches,
+                "fetch_chromium_file",
+                side_effect=AssertionError("unexpected network fetch"),
+            ):
+                errors = check_cef_patches.verify_patches(
+                    patches, "0" * 40, "158.0.8127.89", cache_dir=cache_dir
+                )
             self.assertEqual(errors, [])
 
 

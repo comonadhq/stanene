@@ -78,8 +78,20 @@ jobs:
           components: rustfmt
       - name: Check engine pins
         run: python3 -I scripts/check_pins.py
+      - name: Restore pinned patch-check cache
+        id: patch-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/stanene-patch-check
+          key: patch-check-${{ hashFiles('pins.json', 'patches/cef/*.patch') }}
       - name: Check active CEF and Chromium patches
-        run: python3 -I scripts/check_cef_patches.py
+        run: python3 -I scripts/check_cef_patches.py --cache-dir ~/.cache/stanene-patch-check
+      - name: Save pinned patch-check cache
+        if: steps.patch-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/stanene-patch-check
+          key: patch-check-${{ hashFiles('pins.json', 'patches/cef/*.patch') }}
       - name: Run Python unit tests
         run: python3 -I -m unittest discover -s scripts -p 'test_*.py'
       - name: Run ruff on fork Python scripts

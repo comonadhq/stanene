@@ -162,6 +162,7 @@ pub struct ContextTarget {
     /// Where it landed, in the page's coordinates.
     pub x: i32,
     pub y: i32,
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

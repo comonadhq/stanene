@@ -21,7 +21,6 @@ use std::{
     fs,
     io::Read as _,
     path::{Path, PathBuf},
-    process::Command,
     sync::OnceLock,
 };
 
@@ -30,7 +29,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
 use access::Access;
-use crx::{check_zip, id_of_key, open_crx};
+use crx::{extract_zip, id_of_key, open_crx};
 use updates::compare;
 
 /// Where the bridge goes in an extension. Chromium reserves names starting
@@ -572,6 +571,16 @@ pub fn installed_dirs() -> Vec<PathBuf> {
 }
 
 fn installed_dirs_in(root: &Path) -> Vec<PathBuf> {
+    installed_dirs_in_with(root, crate::dev::hooks_allowed(), |file| {
+        crate::prefs::verify_signed("installed", file)
+    })
+}
+
+fn installed_dirs_in_with(
+    root: &Path,
+    allow_adopt: bool,
+    verify: impl Fn(&Map<String, Value>) -> bool,
+) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -581,7 +590,13 @@ fn installed_dirs_in(root: &Path) -> Vec<PathBuf> {
         .filter(|path| path.join("manifest.json").is_file() && !is_staging(path))
         .collect();
     dirs.sort();
-    let record = read_installed(root).unwrap_or_else(|| record_present(root, &dirs));
+    let record = read_installed_with(root, &verify).unwrap_or_else(|| {
+        if allow_adopt {
+            record_present(root, &dirs)
+        } else {
+            Map::new()
+        }
+    });
     dirs.retain(|dir| {
         if is_impostor(dir) {
             log::error!(
@@ -596,8 +611,20 @@ fn installed_dirs_in(root: &Path) -> Vec<PathBuf> {
                 "ignored the extension folder {}: the browser did not install it",
                 dir.display()
             );
+            return false;
         }
-        known
+        if !is_core(dir) {
+            if let Ok(manifest) = read_manifest(dir) {
+                if let Some(permission) = blocked_permission(&manifest) {
+                    log::error!(
+                        "ignored the extension folder {}: permission {permission:?} is not allowed",
+                        dir.display()
+                    );
+                    return false;
+                }
+            }
+        }
+        true
     });
     dirs
 }
@@ -615,6 +642,13 @@ fn installed_path(root: &Path) -> PathBuf {
 /// has been moved aside, and taking its absence as "never" would trust
 /// whatever is in the folder again.
 fn read_installed(root: &Path) -> Option<InstalledRecord> {
+    read_installed_with(root, |file| crate::prefs::verify_signed("installed", file))
+}
+
+fn read_installed_with(
+    root: &Path,
+    verify: impl Fn(&Map<String, Value>) -> bool,
+) -> Option<InstalledRecord> {
     let file = match crate::prefs::load_object(&installed_path(root)) {
         crate::prefs::Loaded::Missing => return None,
         crate::prefs::Loaded::Damaged => {
@@ -626,6 +660,10 @@ fn read_installed(root: &Path) -> Option<InstalledRecord> {
         }
         loaded => loaded.into_map(),
     };
+    if !verify(&file) {
+        log::error!("the record of installed extensions failed integrity check; none will load");
+        return Some(Map::new());
+    }
     Some(match file.get("extensions") {
         Some(Value::Object(record)) => record.clone(),
         _ => Map::new(),
@@ -639,7 +677,8 @@ fn write_installed(root: &Path, record: InstalledRecord) -> Result<(), String> {
         loaded => loaded.into_map(),
     };
     file.insert("extensions".into(), Value::Object(record));
-    crate::prefs::write_versioned(&path, file, INSTALLED_VERSION).map_err(|error| error.to_string())
+    crate::prefs::write_versioned_signed(&path, file, INSTALLED_VERSION, "installed")
+        .map_err(|error| error.to_string())
 }
 
 /// An extension's version as its manifest says it.
@@ -955,22 +994,76 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts the bridge's script first in an HTML page, inside `<head>` when there
-/// is one, so it runs before anything of the page's.
+const BLOCKED_PERMISSIONS: &[&str] = &["management", "debugger"];
+
+fn blocked_permission(manifest: &Map<String, Value>) -> Option<&'static str> {
+    for key in ["permissions", "optional_permissions"] {
+        let Some(items) = manifest.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items.iter().filter_map(Value::as_str) {
+            if let Some(blocked) = BLOCKED_PERMISSIONS.iter().find(|&&name| name == item) {
+                return Some(blocked);
+            }
+        }
+    }
+    None
+}
+
+fn find_tag_end(lower: &[u8], tag: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < lower.len() {
+        if lower[i..].starts_with(b"<!--") {
+            let end = lower[i + 4..]
+                .windows(3)
+                .position(|w| w == b"-->")
+                .map_or(lower.len(), |pos| i + 4 + pos + 3);
+            i = end;
+            continue;
+        }
+        if lower[i..].starts_with(b"<?") {
+            let end = lower[i + 2..]
+                .windows(2)
+                .position(|w| w == b"?>")
+                .map_or(lower.len(), |pos| i + 2 + pos + 2);
+            i = end;
+            continue;
+        }
+        if lower[i..].starts_with(tag)
+            && lower
+                .get(i + tag.len())
+                .is_some_and(|b| matches!(b, b'>' | b' ' | b'\n' | b'\t' | b'\r'))
+        {
+            return lower[i..]
+                .iter()
+                .position(|b| *b == b'>')
+                .map(|pos| i + pos + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn after_leading_xml_prolog(html: &[u8]) -> usize {
+    let mut i = 0;
+    while i < html.len() && html[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if html[i..].starts_with(b"<?") {
+        if let Some(end) = html[i + 2..].windows(2).position(|w| w == b"?>") {
+            return i + 2 + end + 2;
+        }
+    }
+    0
+}
+
 fn with_shim(html: &[u8]) -> Vec<u8> {
     let tag = format!("<script src=\"/{BRIDGE_DIR}/shim.js\"></script>");
     let lower = html.to_ascii_lowercase();
-    let after_tag = |name: &[u8]| {
-        let start = lower.windows(name.len() + 1).position(|window| {
-            &window[..name.len()] == name
-                && matches!(window[name.len()], b'>' | b' ' | b'\n' | b'\t' | b'\r')
-        })?;
-        Some(start + lower[start..].iter().position(|byte| *byte == b'>')? + 1)
-    };
-    let at = after_tag(b"<head")
-        .or_else(|| after_tag(b"<html"))
-        .or_else(|| after_tag(b"<!doctype"))
-        .unwrap_or(0);
+    let at = find_tag_end(&lower, b"<head")
+        .or_else(|| find_tag_end(&lower, b"<html"))
+        .or_else(|| find_tag_end(&lower, b"<!doctype"))
+        .unwrap_or_else(|| after_leading_xml_prolog(html));
     [&html[..at], tag.as_bytes(), &html[at..]].concat()
 }
 
@@ -1003,6 +1096,11 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
             ))
         }
         None => return Err("its manifest has no version".into()),
+    }
+    if let Some(permission) = blocked_permission(&manifest) {
+        return Err(format!(
+            "extensions requesting the `{permission}` permission cannot be installed"
+        ));
     }
     fs::write(
         dir.join(MANIFEST_BACKUP),
@@ -1050,7 +1148,10 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
     files(dir, &mut found)?;
     for file in found {
         let is_html = file.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+            extension.eq_ignore_ascii_case("html")
+                || extension.eq_ignore_ascii_case("htm")
+                || extension.eq_ignore_ascii_case("xhtml")
+                || extension.eq_ignore_ascii_case("xht")
         });
         if is_html && !file.starts_with(&bridge) {
             let html = fs::read(&file).map_err(|error| error.to_string())?;
@@ -1357,44 +1458,16 @@ pub fn stage_from_store(id: &str) -> Result<Staged, String> {
         .read_to_end(&mut crx)
         .map_err(|error| format!("the download failed ({error})"))?;
     let (key, zip) = open_crx(&crx, id)?;
-    check_zip(zip)?;
 
     let root = root().ok_or("no home folder")?;
     let unpacked = root.join(format!("staging-download-{id}"));
     fs::remove_dir_all(&unpacked).ok();
-    fs::create_dir_all(&unpacked).map_err(|error| error.to_string())?;
-    let archive = root.join(format!("staging-{id}.zip"));
-    let staged = fs::write(&archive, zip)
-        .map_err(|error| error.to_string())
-        .and_then(|()| unzip(&archive, &unpacked))
-        .and_then(|()| {
-            let key = base64::engine::general_purpose::STANDARD.encode(key);
-            stage(&unpacked, Some(&key))
-        });
-    fs::remove_file(&archive).ok();
+    let staged = extract_zip(zip, &unpacked).and_then(|()| {
+        let key = base64::engine::general_purpose::STANDARD.encode(key);
+        stage(&unpacked, Some(&key))
+    });
     fs::remove_dir_all(&unpacked).ok();
     staged
-}
-
-fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
-    let output = Command::new("/usr/bin/unzip")
-        .args(["-q", "-o"])
-        .arg(archive)
-        .arg("-d")
-        .arg(into)
-        .output()
-        .map_err(|error| error.to_string())?;
-    // 1 means it worked, with warnings, which Web Store packages often raise.
-    if output.status.code().is_none_or(|code| code > 1) {
-        return Err("the package could not be unpacked".into());
-    }
-    // Some packages come with files nobody may read.
-    Command::new("/bin/chmod")
-        .args(["-R", "u+rwX"])
-        .arg(into)
-        .status()
-        .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 /// The folders of the extensions pinned beside the address, in order.
@@ -1417,10 +1490,10 @@ pub fn set_pinned(pins: &[String]) {
 /// Lets password managers reach their desktop apps. Chromium reads these from
 /// the profile, and the apps only ever write them for browsers they know.
 pub fn copy_native_hosts() {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = crate::brand::home() else {
         return;
     };
-    let support = PathBuf::from(home).join("Library/Application Support");
+    let support = home.join("Library/Application Support");
     let folders: Vec<_> = NATIVE_HOST_FOLDERS
         .iter()
         .map(|folder| support.join(folder))
@@ -1674,6 +1747,56 @@ mod tests {
             shimmed("<header>x</header>"),
             format!("{tag}<header>x</header>")
         );
+        assert_eq!(
+            shimmed("<!-- <head> --><head><script src=a.js></script></head>"),
+            format!("<!-- <head> --><head>{tag}<script src=a.js></script></head>")
+        );
+        assert_eq!(
+            shimmed("<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head></head></html>"),
+            format!("<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head>{tag}</head></html>")
+        );
+        assert_eq!(
+            shimmed("<?xml version=\"1.0\"?><p/>"),
+            format!("<?xml version=\"1.0\"?>{tag}<p/>")
+        );
+    }
+
+    #[test]
+    fn xhtml_pages_get_shimmed_and_privileged_permissions_are_blocked() {
+        let dir = scratch("xhtml-and-priv");
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{"manifest_version":3,"name":"A","version":"1"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("page.xhtml"),
+            "<?xml version=\"1.0\"?><html><head></head></html>",
+        )
+        .unwrap();
+        add_bridge(&dir, None).unwrap();
+        assert!(fs::read_to_string(dir.join("page.xhtml"))
+            .unwrap()
+            .contains("shim.js"));
+        fs::remove_dir_all(&dir).ok();
+
+        for (field, perm) in [
+            ("permissions", "management"),
+            ("optional_permissions", "management"),
+            ("permissions", "debugger"),
+        ] {
+            let blocked = scratch(&format!("blocked-{field}-{perm}"));
+            fs::write(
+                blocked.join("manifest.json"),
+                format!(
+                    r#"{{"manifest_version":3,"name":"B","version":"1","{field}":["{perm}"]}}"#
+                ),
+            )
+            .unwrap();
+            let err = add_bridge(&blocked, None).unwrap_err();
+            assert!(err.contains(perm), "{err}");
+            fs::remove_dir_all(&blocked).ok();
+        }
     }
 
     #[test]
@@ -2199,6 +2322,46 @@ mod tests {
         install_for(&staged(&new, &target), MAIN_PROFILE).unwrap();
         assert!(!target.join("planted.js").exists());
         assert_eq!(installed_dirs_in(&root), std::slice::from_ref(&target));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn signed_mode_never_adopts_unrecorded_or_tampered_extensions() {
+        let root = scratch("record-signed");
+        extension_folder(&root.join("planted"), "1");
+        extension_folder(&root.join(CORE_DIR), "1");
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |_| true),
+            [root.join(CORE_DIR)]
+        );
+        let key = [9u8; 32];
+        let mut record = Map::new();
+        record.insert("planted".into(), json!({ "version": "1" }));
+        let mut file = Map::new();
+        file.insert("extensions".into(), Value::Object(record));
+        file.insert("version".into(), Value::from(INSTALLED_VERSION));
+        crate::keychain::sign_object(&key, "installed", &mut file);
+        crate::prefs::write_atomic(
+            &installed_path(&root),
+            Value::Object(file).to_string().as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |map| crate::keychain::verify_object(
+                &key,
+                "installed",
+                map
+            )),
+            [root.join("planted"), root.join(CORE_DIR)]
+        );
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |map| crate::keychain::verify_object(
+                &[1u8; 32],
+                "installed",
+                map
+            )),
+            [root.join(CORE_DIR)]
+        );
         fs::remove_dir_all(&root).ok();
     }
 

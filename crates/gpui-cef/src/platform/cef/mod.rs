@@ -376,6 +376,12 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
     }
 
     DOWNLOAD_DIR.with(|dir| *dir.borrow_mut() = options.download_dir.clone());
+    PROTECTED_EXTENSION.with(|ext| {
+        *ext.borrow_mut() = options
+            .protected_extension_id
+            .as_deref()
+            .map(|id| id.to_ascii_lowercase());
+    });
 
     Ok(Runtime(Rc::new(RuntimeInner {
         _loader: loader,
@@ -427,6 +433,7 @@ impl CommandLineArgs {
 thread_local! {
     /// See [`RuntimeOptions::download_dir`].
     static DOWNLOAD_DIR: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    static PROTECTED_EXTENSION: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Each profile's request context. CEF wants one per folder, however many
     /// pages use it.
     static PROFILES: RefCell<HashMap<std::path::PathBuf, Profile>> =
@@ -443,6 +450,10 @@ fn download_dir() -> std::path::PathBuf {
             std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Downloads"))
         })
         .unwrap_or_else(std::env::temp_dir)
+}
+
+pub(crate) fn protected_extension_id() -> Option<String> {
+    PROTECTED_EXTENSION.with(|ext| ext.borrow().clone())
 }
 
 /// A profile opened this run. Chromium loads it in the background, and until
@@ -544,6 +555,7 @@ pub(crate) struct PopupTemplate {
     reserved_shortcuts: Vec<gpui::Keystroke>,
     corner_radius: f32,
     private: bool,
+    profile: Option<String>,
     answers_requests: bool,
 }
 
@@ -583,6 +595,9 @@ impl PopupSeed {
         }
         let media = media::MediaState::new(shared.clone());
         let private = template.as_ref().is_some_and(|template| template.private);
+        let profile = template
+            .as_ref()
+            .and_then(|template| template.profile.clone());
         let answers_requests = template
             .as_ref()
             .is_some_and(|template| template.answers_requests);
@@ -591,6 +606,7 @@ impl PopupSeed {
             context_menu,
             download_dir(),
             private,
+            profile,
             answers_requests,
         );
         let handoff = Handoff {
@@ -793,18 +809,26 @@ impl Webview {
 
         shared.set_message_source(options.message_source.clone());
         let media = media::MediaState::new(shared.clone());
+        let profile_name = options
+            .profile
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
         let page = page::PageState::new(
             shared.clone(),
             options.context_menu,
             download_dir(),
             options.ephemeral,
+            profile_name.clone(),
             options.answers_requests,
         );
+        page.allow_navigation(&options.url);
         shared.set_popup_template(PopupTemplate {
             context_menu: options.context_menu,
             reserved_shortcuts: shared.reserved_shortcuts(),
             corner_radius: options.corner_radius,
             private: options.ephemeral,
+            profile: profile_name,
             answers_requests: options.answers_requests,
         });
         let mut client =
@@ -889,11 +913,17 @@ impl Webview {
         );
         shared.set_load_state(true, false, false);
         let media = media::MediaState::new(shared.clone());
+        let profile_name = options
+            .profile
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
         let page_state = page::PageState::new(
             shared.clone(),
             options.context_menu,
             download_dir(),
             options.ephemeral,
+            profile_name,
             options.answers_requests,
         );
         Some(Self::finish(
@@ -1054,6 +1084,8 @@ impl Webview {
             return page.load_url(url);
         }
         if let Some(frame) = self.browser.as_ref().and_then(|b| b.main_frame()) {
+            self.shared.clear_history_navigation();
+            self.page.allow_navigation(url);
             frame.load_url(Some(&url.into()));
         }
     }
@@ -1073,9 +1105,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_back();
         }
-        if let Some(browser) = &self.browser {
-            browser.go_back();
-        }
+        self.shared.navigate_history(false);
     }
 
     /// Goes forward in history.
@@ -1083,9 +1113,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_forward();
         }
-        if let Some(browser) = &self.browser {
-            browser.go_forward();
-        }
+        self.shared.navigate_history(true);
     }
 
     /// Which engine the page is in.

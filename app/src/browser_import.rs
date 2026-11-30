@@ -342,7 +342,7 @@ impl Browser {
     /// It runs two of macOS's tools, so not on the main thread.
     pub fn icon(&self) -> Option<String> {
         use base64::Engine as _;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = crate::brand::home();
         // Safari is part of macOS, and lives in its cryptex rather than in
         // `/Applications` on newer versions.
         let folders = [
@@ -661,8 +661,7 @@ fn scan_firefox(browser: &Browser, user_data: &Path) -> Vec<Source> {
 
 /// `~/Library/Application Support`.
 pub fn support_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support"))
+    Some(crate::brand::home()?.join("Library/Application Support"))
 }
 
 /// Safari's one row. What it has is not known until its export is read.

@@ -1114,7 +1114,8 @@ impl Hub {
         for (_, call, _) in held {
             self.reply(extension, &call.id, Err(windows::NOT_YET.into()), cx);
         }
-        update_menus(|menus| menus.remove_all(extension));
+        let profile = self.menu_profile();
+        update_menus(profile, |menus| menus.remove_all(extension));
         self.active_tabs.remove(extension);
         self.badges.retain(|(owner, _), _| owner != extension);
         self.popup_pages.retain(|(owner, _), _| owner != extension);
@@ -1251,21 +1252,36 @@ impl Hub {
             .unwrap_or_default()
     }
 
-    /// The tabs activeTab lets an extension see right now.
-    fn granted_tabs(&self, extension: &str) -> HashSet<i64> {
-        self.active_tabs
-            .get(extension)
-            .map(|tabs| tabs.keys().copied().collect())
-            .unwrap_or_default()
+    pub(super) fn menu_profile(&self) -> Option<String> {
+        self.profile.as_deref().map(super::profiles::folder_name)
+    }
+
+    fn is_granted(&self, extension: &str, id: i64, url: &str) -> bool {
+        active_tab_grant_matches(self.active_tabs.get(extension), id, url)
+    }
+
+    fn granted_tabs_for(&self, extension: &str, tabs: &[Value]) -> HashSet<i64> {
+        let Some(grants) = self.active_tabs.get(extension) else {
+            return HashSet::new();
+        };
+        tabs.iter()
+            .filter_map(|tab| {
+                let id = tab["id"].as_i64()?;
+                let url = tab["url"].as_str()?;
+                active_tab_grant_matches(Some(grants), id, url).then_some(id)
+            })
+            .collect()
     }
 
     /// A tab, the way this extension is allowed to have it.
     fn tab_seen_by(&self, extension: &str, tab: Value) -> Value {
-        access::tab_for(
-            &self.access_of(extension),
-            &self.granted_tabs(extension),
-            tab,
-        )
+        let mut granted = HashSet::new();
+        if let (Some(id), Some(url)) = (tab["id"].as_i64(), tab["url"].as_str()) {
+            if self.is_granted(extension, id, url) {
+                granted.insert(id);
+            }
+        }
+        access::tab_for(&self.access_of(extension), &granted, tab)
     }
 
     /// The user just pressed an extension: for an extension asking for
@@ -1376,7 +1392,7 @@ impl Hub {
         match call.method.as_str() {
             "state" => {
                 let snapshot = self.snapshot(cx);
-                let granted = self.granted_tabs(extension);
+                let granted = self.granted_tabs_for(extension, &snapshot.tabs);
                 let tabs: Vec<_> = snapshot
                     .tabs
                     .into_iter()
@@ -1534,22 +1550,26 @@ impl Hub {
                     .extension(extension)
                     .map(|extension| extension.info.name.clone())
                     .unwrap_or_default();
-                update_menus(|menus| menus.create(extension, &name, first))?;
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.create(extension, &name, first))?;
                 done(Value::Null)
             }
             "contextMenus.update" => {
                 needs("contextMenus")?;
-                update_menus(|menus| menus.update(extension, first, second))?;
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.update(extension, first, second))?;
                 done(Value::Null)
             }
             "contextMenus.remove" => {
                 needs("contextMenus")?;
-                update_menus(|menus| menus.remove(extension, first));
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.remove(extension, first));
                 done(Value::Null)
             }
             "contextMenus.removeAll" => {
                 needs("contextMenus")?;
-                update_menus(|menus| menus.remove_all(extension));
+                let profile = self.menu_profile();
+                update_menus(profile, |menus| menus.remove_all(extension));
                 done(Value::Null)
             }
             "identity.launchWebAuthFlow" => {
@@ -1738,12 +1758,13 @@ impl Hub {
             .ok_or("No active tab")?;
         let id = tab["id"].as_i64().ok_or("No active tab")?;
         let url = tab["url"].as_str().unwrap_or_default();
-        let allowed = self.granted_tabs(extension).contains(&id)
+        let allowed = self.is_granted(extension, id, url)
             || (self.access_of(extension).captures_everywhere()
                 && access::host_matches("<all_urls>", url));
         if !allowed {
             return Err("Either the '<all_urls>' or 'activeTab' permission is required.".into());
         }
+        let expected_origin = access::origin(url);
         let target = self
             .tab_ids
             .iter()
@@ -1764,8 +1785,27 @@ impl Hub {
                 .spawn(async move { gpui_cef::extensions::capture_page(&target, format, quality) })
                 .await;
             let result = picture.map(|data| format!("data:image/{format};base64,{data}").into());
-            this.update(cx, |this, cx| this.reply(&extension, &call, result, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                let still_allowed = this
+                    .snapshot(cx)
+                    .tabs
+                    .iter()
+                    .find(|tab| tab["id"] == id)
+                    .and_then(|tab| tab["url"].as_str())
+                    .is_some_and(|current| {
+                        access::origin(current) == expected_origin
+                            && (this.is_granted(&extension, id, current)
+                                || (this.access_of(&extension).captures_everywhere()
+                                    && access::host_matches("<all_urls>", current)))
+                    });
+                let reply = if still_allowed {
+                    result
+                } else {
+                    Err("The tab navigated away before capture finished.".into())
+                };
+                this.reply(&extension, &call, reply, cx)
+            })
+            .ok();
         })
         .detach();
         Ok(Outcome::Pending)
@@ -1936,7 +1976,7 @@ impl Hub {
         self.seen = now;
         for (name, args) in events {
             for extension in &self.extensions {
-                let granted = self.granted_tabs(&extension.id);
+                let granted = self.granted_tabs_for(&extension.id, &self.seen.tabs);
                 let Some(args) = access::event_for(name, &extension.info.access, &granted, &args)
                 else {
                     continue;
@@ -3427,6 +3467,12 @@ fn describe_offer(items: &[Staged], skipped: &[String]) -> String {
     text
 }
 
+fn active_tab_grant_matches(grants: Option<&HashMap<i64, String>>, id: i64, url: &str) -> bool {
+    grants
+        .and_then(|tabs| tabs.get(&id))
+        .is_some_and(|origin| access::origin(url).as_deref() == Some(origin.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3546,5 +3592,31 @@ mod tests {
     #[test]
     fn a_badge_color_stays_a_color() {
         assert_eq!(badge_color(&json!([999, 0, 0, 9999])), Some(0xff0000ff));
+    }
+
+    #[test]
+    fn active_tab_grants_drop_immediately_on_cross_origin_navigation() {
+        let mut grants = HashMap::new();
+        grants.insert(7, "https://example.com".to_string());
+        assert!(active_tab_grant_matches(
+            Some(&grants),
+            7,
+            "https://example.com/subpage"
+        ));
+        assert!(!active_tab_grant_matches(
+            Some(&grants),
+            7,
+            "https://bank.example/account"
+        ));
+        assert!(!active_tab_grant_matches(
+            Some(&grants),
+            7,
+            "file:///etc/passwd"
+        ));
+        assert!(!active_tab_grant_matches(
+            Some(&grants),
+            8,
+            "https://example.com/"
+        ));
     }
 }

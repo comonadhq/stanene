@@ -99,10 +99,14 @@ fn zip(app: &Path, archive: &Path) -> anyhow::Result<()> {
         .arg(archive))
 }
 
+pub fn archive_stem() -> String {
+    format!("{}-{VERSION}", APP_NAME.replace(' ', "-"))
+}
+
 /// The update archive's name, which Sparkle's `generate_appcast` reads the
 /// version from no matter what it is called.
 pub fn zip_name() -> String {
-    format!("{APP_NAME} {VERSION}.zip")
+    format!("{}.zip", archive_stem())
 }
 
 /// Refuses anything without a Developer ID signature before Apple is asked.

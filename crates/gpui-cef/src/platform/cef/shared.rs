@@ -122,6 +122,7 @@ pub(crate) struct Shared {
     /// Whether history navigation is possible.
     can_go_back: Cell<bool>,
     can_go_forward: Cell<bool>,
+    allow_history_navigation: Cell<bool>,
     /// The cursor the page wants, as reported by CEF's `OnCursorChange`.
     cursor: Cell<CursorStyle>,
     /// The text the OS IME is currently composing. The page owns the real text;
@@ -225,6 +226,7 @@ impl Shared {
             broken: Cell::new(false),
             can_go_back: Cell::new(false),
             can_go_forward: Cell::new(false),
+            allow_history_navigation: Cell::new(false),
             cursor: Cell::new(CursorStyle::Arrow),
             composition: RefCell::new(String::new()),
             composition_bounds: RefCell::new(Vec::new()),
@@ -600,6 +602,18 @@ impl Shared {
         })
     }
 
+    pub(crate) fn allow_history_navigation(&self) {
+        self.allow_history_navigation.set(true);
+    }
+
+    pub(crate) fn clear_history_navigation(&self) {
+        self.allow_history_navigation.set(false);
+    }
+
+    pub(crate) fn take_history_navigation(&self) -> bool {
+        self.allow_history_navigation.replace(false)
+    }
+
     /// Goes forward or back in the page's history, if it can. Says whether
     /// it went.
     pub(crate) fn navigate_history(&self, forward: bool) -> bool {
@@ -607,13 +621,15 @@ impl Shared {
             return false;
         }
         if let Some(browser) = self.browser.borrow().as_ref() {
+            self.allow_history_navigation();
             if forward {
                 browser.go_forward();
             } else {
                 browser.go_back();
             }
+            return true;
         }
-        true
+        false
     }
 
     /// Windowed mode: gives up CEF's view, for good.
@@ -1267,6 +1283,27 @@ mod tests {
         let stale = shared.take_stale_cpu_frames();
         assert_eq!(stale.len(), 1);
         assert!(Arc::ptr_eq(&stale[0], &frame));
+    }
+
+    #[test]
+    fn history_navigation_allowance_is_consumed_once() {
+        let shared = Shared::new("https://example.com/".into());
+        assert!(!shared.take_history_navigation());
+        shared.allow_history_navigation();
+        assert!(shared.take_history_navigation());
+        assert!(!shared.take_history_navigation());
+    }
+
+    #[test]
+    fn no_op_history_navigation_does_not_arm_allowance() {
+        let shared = Shared::new("https://example.com/".into());
+        assert!(!shared.navigate_history(false));
+        assert!(!shared.navigate_history(true));
+        assert!(!shared.take_history_navigation());
+
+        shared.allow_history_navigation();
+        shared.clear_history_navigation();
+        assert!(!shared.take_history_navigation());
     }
 
     fn cpu_frame(width: u32, height: u32) -> Arc<RenderImage> {

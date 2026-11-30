@@ -617,7 +617,7 @@ fn toast(text: &'static str, cx: &mut App) {
 }
 
 fn export(cx: &mut App) {
-    let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, Into::into);
+    let home = crate::brand::home().unwrap_or_else(std::env::temp_dir);
     let picked = cx.prompt_for_new_path(&home, Some(EXPORT_NAME));
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(path))) = picked.await else {

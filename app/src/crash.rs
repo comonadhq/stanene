@@ -26,8 +26,7 @@ const SYSTEM_REPORT_PREFIX: &str = "stanene-browser-";
 const SYSTEM_REPORT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3 * 86_400);
 
 fn library_dir(folder: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library").join(folder))
+    Some(crate::brand::home()?.join("Library").join(folder))
 }
 
 fn logs_dir() -> Option<PathBuf> {

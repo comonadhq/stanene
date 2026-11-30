@@ -286,6 +286,13 @@ enum Target {
     Refused,
 }
 
+fn extension_id(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    let rest = lower.strip_prefix("chrome-extension://")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    (!host.is_empty()).then(|| host.to_string())
+}
+
 /// `from` is the page asking.
 fn page_target(url: &str, from: &str) -> Target {
     if !gpui_cef::is_browser_url(url) {
@@ -296,7 +303,11 @@ fn page_target(url: &str, from: &str) -> Target {
         "http" | "https" | "blob" => Target::Tab,
         "about" if url == "about:blank" => Target::Tab,
         "file" if from.starts_with("file:") => Target::Tab,
-        "chrome-extension" if from.starts_with("chrome-extension:") => Target::Tab,
+        "chrome-extension"
+            if extension_id(url).is_some() && extension_id(url) == extension_id(from) =>
+        {
+            Target::Tab
+        }
         _ => Target::Refused,
     }
 }
@@ -854,6 +865,19 @@ mod tests {
         let url = "chrome-extension://abc/page.html";
         assert_eq!(page_target(url, "https://example.com"), Target::Refused);
         assert_eq!(page_target(url, "chrome-extension://abc/a"), Target::Tab);
+        assert_eq!(
+            page_target(url, "chrome-extension://other/a"),
+            Target::Refused
+        );
+        let core = format!(
+            "chrome-extension://{}/stanene_bridge/settings.html",
+            crate::extensions::CORE_ID
+        );
+        assert_eq!(
+            page_target(&core, "chrome-extension://abc/a"),
+            Target::Refused
+        );
+        assert_eq!(page_target(&core, &core), Target::Tab);
     }
 
     #[test]

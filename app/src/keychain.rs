@@ -19,12 +19,19 @@
 //! read, and looking at the old name is exactly the question a new user is
 //! not to be asked.
 
-use std::path::Path;
+use std::{path::Path, sync::Mutex};
+
+use base64::Engine as _;
+use ring::{hmac, rand::SecureRandom as _};
+use serde_json::{Map, Value};
 
 /// Stanene's own item. Changing either name signs everyone out: the key stays
 /// behind under the old one.
 const SERVICE: &str = "Stanene Browser Safe Storage";
 const ACCOUNT: &str = "Stanene Browser";
+const INTEGRITY_SERVICE: &str = "Stanene Browser Profile Integrity";
+const INTEGRITY_ACCOUNT: &str = "Stanene Browser";
+const INTEGRITY_FIELD: &str = "_integrity";
 
 /// The item Chromium uses when it is not told, and Stanene did up to 0.1.0.
 const OLD_SERVICE: &str = "Chromium Safe Storage";
@@ -75,6 +82,117 @@ pub fn bring_key_over(profile: &Path) {
         Ok(None) => {}
         Err(status) => log::warn!("could not read the key in {OLD_SERVICE}: status {status}"),
     }
+}
+
+fn cached_integrity_key(
+    slot: &Mutex<Option<[u8; 32]>>,
+    load: impl FnOnce() -> Option<[u8; 32]>,
+) -> Option<[u8; 32]> {
+    let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(key) = *guard {
+        return Some(key);
+    }
+    let key = load()?;
+    *guard = Some(key);
+    Some(key)
+}
+
+pub fn integrity_key() -> Option<[u8; 32]> {
+    if crate::dev::hooks_allowed() {
+        return None;
+    }
+    static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
+    cached_integrity_key(&KEY, || {
+        match store::read(INTEGRITY_SERVICE, INTEGRITY_ACCOUNT) {
+            Ok(Some(bytes)) => match <[u8; 32]>::try_from(bytes.as_slice()) {
+                Ok(key) => Some(key),
+                Err(_) => {
+                    log::error!("profile integrity key in Keychain has unexpected length");
+                    None
+                }
+            },
+            Ok(None) => {
+                let mut key = [0u8; 32];
+                if ring::rand::SystemRandom::new().fill(&mut key).is_err() {
+                    log::error!("could not generate profile integrity key");
+                    return None;
+                }
+                match store::add(INTEGRITY_SERVICE, INTEGRITY_ACCOUNT, &key) {
+                    Ok(()) => Some(key),
+                    Err(status) => {
+                        log::error!(
+                            "could not store profile integrity key in Keychain: status {status}"
+                        );
+                        None
+                    }
+                }
+            }
+            Err(status) => {
+                log::error!("could not read profile integrity key from Keychain: status {status}");
+                None
+            }
+        }
+    })
+}
+
+fn canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            out.push_str(&value.to_string());
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by_key(|(a, _)| *a);
+            out.push('{');
+            for (index, (key, val)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                canonical_json(val, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn mac_input(domain: &str, map: &Map<String, Value>) -> Vec<u8> {
+    let mut filtered = map.clone();
+    filtered.remove(INTEGRITY_FIELD);
+    let mut payload = String::with_capacity(domain.len() + 64);
+    payload.push_str(domain);
+    payload.push('\0');
+    canonical_json(&Value::Object(filtered), &mut payload);
+    payload.into_bytes()
+}
+
+pub fn sign_object(key: &[u8; 32], domain: &str, map: &mut Map<String, Value>) {
+    let hmac_key = hmac::Key::new(hmac::HMAC_SHA256, key);
+    let tag = hmac::sign(&hmac_key, &mac_input(domain, map));
+    let encoded = base64::engine::general_purpose::STANDARD.encode(tag.as_ref());
+    map.insert(INTEGRITY_FIELD.into(), Value::String(encoded));
+}
+
+pub fn verify_object(key: &[u8; 32], domain: &str, map: &Map<String, Value>) -> bool {
+    let Some(encoded) = map.get(INTEGRITY_FIELD).and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(tag) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+        return false;
+    };
+    let hmac_key = hmac::Key::new(hmac::HMAC_SHA256, key);
+    hmac::verify(&hmac_key, &mac_input(domain, map), &tag).is_ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -264,6 +382,50 @@ mod tests {
     fn a_used_profile_gets_its_key_once() {
         assert!(old_key_wanted(true, false));
         assert!(!old_key_wanted(true, true));
+    }
+
+    #[test]
+    fn signed_objects_detect_tampering_and_domain_swaps() {
+        let key = [7u8; 32];
+        let mut map = serde_json::json!({ "agents": true, "version": 1 })
+            .as_object()
+            .unwrap()
+            .clone();
+        assert!(!verify_object(&key, "settings", &map));
+        sign_object(&key, "settings", &mut map);
+        assert!(verify_object(&key, "settings", &map));
+        assert!(!verify_object(&key, "installed", &map));
+        map.insert("agents".into(), Value::Bool(false));
+        assert!(!verify_object(&key, "settings", &map));
+    }
+
+    #[test]
+    fn failed_integrity_key_lookup_is_not_cached() {
+        let slot = Mutex::new(None);
+        let mut calls = 0;
+        assert_eq!(
+            cached_integrity_key(&slot, || {
+                calls += 1;
+                None
+            }),
+            None
+        );
+        let key = [42u8; 32];
+        assert_eq!(
+            cached_integrity_key(&slot, || {
+                calls += 1;
+                Some(key)
+            }),
+            Some(key)
+        );
+        assert_eq!(
+            cached_integrity_key(&slot, || {
+                calls += 1;
+                Some([0u8; 32])
+            }),
+            Some(key)
+        );
+        assert_eq!(calls, 2);
     }
 
     /// Makes, reads and deletes an item in the login keychain of whoever
