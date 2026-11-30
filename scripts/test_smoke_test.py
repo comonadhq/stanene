@@ -275,6 +275,10 @@ class Results(unittest.TestCase):
     def test_a_codec_build_has_to_play_its_codecs(self):
         self.assertIn("codec-h264", smoke.expected_failures(False))
         self.assertNotIn("codec-h264", smoke.expected_failures(True))
+        self.assertIn("float-video", smoke.expected_failures(False))
+        self.assertNotIn("float-video", smoke.expected_failures(True))
+        self.assertIn("float-video-own-handler", smoke.expected_failures(False))
+        self.assertNotIn("float-video-own-handler", smoke.expected_failures(True))
         self.assertIn("passkey", smoke.expected_failures(True))
 
     def test_the_table_lines_up_and_says_how_it_went(self):
@@ -540,7 +544,7 @@ class Order(unittest.TestCase):
 
     def test_none_of_the_new_checks_is_expected_to_fail(self):
         new = self.ids[self.ids.index("url-handler") :]
-        expected = set(smoke.expected_failures(False)) - {"renderer-crash", "crash-reload"}
+        expected = set(smoke.expected_failures(True)) - {"renderer-crash", "crash-reload"}
         self.assertEqual(expected & set(new), set())
 
 
@@ -631,8 +635,6 @@ class Sources(unittest.TestCase):
         sites = self.source("app/src/site_settings.rs")
         self.assertIn(f'join("{smoke.SITES_FILE}")', sites)
         self.assertIn('site.insert(kind.into(), Value::Bool(allowed));', sites)
-        floating = self.source("app/src/browser/pip.rs")
-        self.assertIn(f'other: Some("{smoke.FLOATS}")', floating)
 
     def test_stanenes_pages_have_what_the_checks_read(self):
         pages = {

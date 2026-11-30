@@ -58,7 +58,8 @@ pub use page::{
 };
 pub use panics::guard;
 pub use platform::{
-    engine_version, init, profile_ready, saves_passwords, EphemeralStore, Runtime, Webview,
+    engine_version, floats_videos, init, profile_ready, saves_passwords, EphemeralStore, Runtime,
+    Webview,
 };
 
 /// Controls Chromium's extension system. Needs

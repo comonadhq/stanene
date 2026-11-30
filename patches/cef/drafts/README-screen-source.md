@@ -46,7 +46,7 @@ translator or cef-rs, and a stock CEF simply lacks them.
 // DesktopMediaID::ToString() writes it ("screen:69734272:0"). Good for one
 // request; an empty or null id clears it. Returns 0 if there is no such
 // browser.
-CEF_EXPORT int stanene_media_expect_desktop_source(int browser_id,
+CEF_EXPORT int embedder_media_expect_desktop_source(int browser_id,
                                                 const char* source_id);
 ```
 
@@ -65,7 +65,7 @@ In `media_access_query.cc`:
    (`MediaStreamRequestResult::PERMISSION_DENIED`) whatever the client said,
    and log it. If none was expected, behave as today.
 4. Optionally expose the requested id to the client as well
-   (`stanene_media_requested_source(browser_id, request_id)`), so the app can
+   (`embedder_media_requested_source(browser_id, request_id)`), so the app can
    show "Sharing <window name>" from what is really captured. Not needed for
    the security fix.
 
