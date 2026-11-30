@@ -70,7 +70,12 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+          components: rustfmt
       - name: Check engine pins
         run: python3 -I scripts/check_pins.py
       - name: Check active CEF and Chromium patches
@@ -227,6 +232,9 @@ jobs:
           path: ~/.local/share/cef
           key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.cef_version }}-stock
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
