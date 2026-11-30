@@ -19,7 +19,7 @@
 //! read, and looking at the old name is exactly the question a new user is
 //! not to be asked.
 
-use std::{path::Path, sync::OnceLock};
+use std::{path::Path, sync::Mutex};
 
 use base64::Engine as _;
 use ring::{hmac, rand::SecureRandom as _};
@@ -84,38 +84,53 @@ pub fn bring_key_over(profile: &Path) {
     }
 }
 
+fn cached_integrity_key(
+    slot: &Mutex<Option<[u8; 32]>>,
+    load: impl FnOnce() -> Option<[u8; 32]>,
+) -> Option<[u8; 32]> {
+    let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(key) = *guard {
+        return Some(key);
+    }
+    let key = load()?;
+    *guard = Some(key);
+    Some(key)
+}
+
 pub fn integrity_key() -> Option<[u8; 32]> {
     if crate::dev::hooks_allowed() {
         return None;
     }
-    static KEY: OnceLock<Option<[u8; 32]>> = OnceLock::new();
-    *KEY.get_or_init(|| match store::read(INTEGRITY_SERVICE, INTEGRITY_ACCOUNT) {
-        Ok(Some(bytes)) => match <[u8; 32]>::try_from(bytes.as_slice()) {
-            Ok(key) => Some(key),
-            Err(_) => {
-                log::error!("profile integrity key in Keychain has unexpected length");
-                None
-            }
-        },
-        Ok(None) => {
-            let mut key = [0u8; 32];
-            if ring::rand::SystemRandom::new().fill(&mut key).is_err() {
-                log::error!("could not generate profile integrity key");
-                return None;
-            }
-            match store::add(INTEGRITY_SERVICE, INTEGRITY_ACCOUNT, &key) {
-                Ok(()) => Some(key),
-                Err(status) => {
-                    log::error!(
-                        "could not store profile integrity key in Keychain: status {status}"
-                    );
+    static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
+    cached_integrity_key(&KEY, || {
+        match store::read(INTEGRITY_SERVICE, INTEGRITY_ACCOUNT) {
+            Ok(Some(bytes)) => match <[u8; 32]>::try_from(bytes.as_slice()) {
+                Ok(key) => Some(key),
+                Err(_) => {
+                    log::error!("profile integrity key in Keychain has unexpected length");
                     None
                 }
+            },
+            Ok(None) => {
+                let mut key = [0u8; 32];
+                if ring::rand::SystemRandom::new().fill(&mut key).is_err() {
+                    log::error!("could not generate profile integrity key");
+                    return None;
+                }
+                match store::add(INTEGRITY_SERVICE, INTEGRITY_ACCOUNT, &key) {
+                    Ok(()) => Some(key),
+                    Err(status) => {
+                        log::error!(
+                            "could not store profile integrity key in Keychain: status {status}"
+                        );
+                        None
+                    }
+                }
             }
-        }
-        Err(status) => {
-            log::error!("could not read profile integrity key from Keychain: status {status}");
-            None
+            Err(status) => {
+                log::error!("could not read profile integrity key from Keychain: status {status}");
+                None
+            }
         }
     })
 }
@@ -382,6 +397,35 @@ mod tests {
         assert!(!verify_object(&key, "installed", &map));
         map.insert("agents".into(), Value::Bool(false));
         assert!(!verify_object(&key, "settings", &map));
+    }
+
+    #[test]
+    fn failed_integrity_key_lookup_is_not_cached() {
+        let slot = Mutex::new(None);
+        let mut calls = 0;
+        assert_eq!(
+            cached_integrity_key(&slot, || {
+                calls += 1;
+                None
+            }),
+            None
+        );
+        let key = [42u8; 32];
+        assert_eq!(
+            cached_integrity_key(&slot, || {
+                calls += 1;
+                Some(key)
+            }),
+            Some(key)
+        );
+        assert_eq!(
+            cached_integrity_key(&slot, || {
+                calls += 1;
+                Some([0u8; 32])
+            }),
+            Some(key)
+        );
+        assert_eq!(calls, 2);
     }
 
     /// Makes, reads and deletes an item in the login keychain of whoever

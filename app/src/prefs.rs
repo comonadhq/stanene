@@ -244,18 +244,43 @@ pub fn write_versioned(path: &Path, mut map: Map<String, Value>, version: u64) -
     write_atomic(path, Value::Object(map).to_string().as_bytes())
 }
 
-pub fn write_versioned_signed(
+fn write_versioned_signed_with(
     path: &Path,
     mut map: Map<String, Value>,
     version: u64,
     domain: &str,
+    require_signing: bool,
+    key: Option<[u8; 32]>,
 ) -> io::Result<()> {
+    if require_signing && key.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "profile integrity key is unavailable",
+        ));
+    }
     keep_newer_aside(path, version)?;
     map.insert("version".into(), Value::from(version));
-    if let Some(key) = crate::keychain::integrity_key() {
+    if let Some(key) = key {
         crate::keychain::sign_object(&key, domain, &mut map);
     }
     write_atomic(path, Value::Object(map).to_string().as_bytes())
+}
+
+pub fn write_versioned_signed(
+    path: &Path,
+    map: Map<String, Value>,
+    version: u64,
+    domain: &str,
+) -> io::Result<()> {
+    let require_signing = !crate::dev::hooks_allowed();
+    write_versioned_signed_with(
+        path,
+        map,
+        version,
+        domain,
+        require_signing,
+        crate::keychain::integrity_key(),
+    )
 }
 
 pub fn verify_signed(domain: &str, map: &Map<String, Value>) -> bool {
@@ -1527,5 +1552,27 @@ mod tests {
         assert_eq!(state["profile"]["info_cache"], serde_json::json!({}));
         assert!(!point_at_default(&mut state));
         assert!(!point_at_default(&mut serde_json::json!({})));
+    }
+
+    #[test]
+    fn signed_writes_fail_without_overwriting_when_key_is_unavailable() {
+        let dir = std::env::temp_dir().join(format!("stanene-signed-write-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let original = br#"{"agents":true,"version":1}"#;
+        fs::write(&path, original).unwrap();
+        let err = write_versioned_signed_with(
+            &path,
+            object(json!({ "agents": false })),
+            1,
+            "settings",
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_dir_all(&dir).ok();
     }
 }
