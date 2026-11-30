@@ -1,8 +1,12 @@
+import base64
+import io
 import os
 import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_cef_patches
@@ -106,6 +110,40 @@ class CheckCefPatchesTests(unittest.TestCase):
             finally:
                 os.chdir(prev)
             self.assertEqual(errors, [])
+
+    def test_retries_transient_http_503_from_gitiles(self):
+        encoded = base64.b64encode(b"class ManagePasswordsUIController {};\n")
+        calls = {"n": 0}
+
+        class OkResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return encoded
+
+        def fake_urlopen(req, timeout=30):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 503, "Service Unavailable", {}, io.BytesIO(b"")
+                )
+            return OkResp()
+
+        with (
+            mock.patch.object(check_cef_patches.urllib.request, "urlopen", side_effect=fake_urlopen),
+            mock.patch("time.sleep") as sleep_mock,
+        ):
+            text = check_cef_patches.fetch_chromium_file(
+                "158.0.8127.89",
+                "chrome/browser/ui/passwords/manage_passwords_ui_controller.h",
+            )
+        self.assertEqual(text, "class ManagePasswordsUIController {};\n")
+        self.assertEqual(calls["n"], 2)
+        sleep_mock.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -11,11 +11,16 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 USER_AGENT = "stanene-patch-check (CI)"
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+FETCH_ATTEMPTS = 4
+MAX_RETRY_DELAY_SECONDS = 5.0
 
 
 def parse_patch_files(patch_text: str) -> list[tuple[str, list[list[str]]]]:
@@ -95,11 +100,36 @@ def check_unique_contexts(patch_text: str, file_contents: dict[str, str]) -> lis
     return errors
 
 
+def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after is not None:
+        try:
+            return min(max(float(retry_after), 0.1), MAX_RETRY_DELAY_SECONDS)
+        except ValueError:
+            pass
+    return min(float(2**attempt), MAX_RETRY_DELAY_SECONDS)
+
+
+def _fetch_bytes(url: str, timeout: int = 30, attempts: int = FETCH_ATTEMPTS) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRYABLE_HTTP_CODES or attempt + 1 >= attempts:
+                raise
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            time.sleep(_retry_delay(attempt, retry_after))
+        except urllib.error.URLError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(_retry_delay(attempt))
+    raise RuntimeError("unreachable")
+
+
 def fetch_cef_file(cef_commit: str, rel_path: str, timeout: int = 30) -> str:
     url = f"https://raw.githubusercontent.com/chromiumembedded/cef/{cef_commit}/{rel_path}"
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8")
+    return _fetch_bytes(url, timeout=timeout).decode("utf-8")
 
 
 def fetch_chromium_file(chromium_version: str, rel_path: str, timeout: int = 30) -> str:
@@ -107,9 +137,7 @@ def fetch_chromium_file(chromium_version: str, rel_path: str, timeout: int = 30)
         f"https://chromium.googlesource.com/chromium/src/+/refs/tags/"
         f"{chromium_version}/{rel_path}?format=TEXT"
     )
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read()
+    raw = _fetch_bytes(url, timeout=timeout)
     return base64.b64decode(raw).decode("utf-8")
 
 
@@ -125,6 +153,7 @@ def verify_patches(
     if not patches:
         return [f"no .patch files found in {patches_dir}"]
 
+    cache: dict[tuple[str, str], str] = {}
     for patch_path in patches:
         name = patch_path.name
         if name.startswith("cef-"):
@@ -139,14 +168,20 @@ def verify_patches(
         targets = parse_patch_files(patch_text)
         contents: dict[str, str] = {}
         for rel, _ in targets:
+            key = (kind, rel)
+            if key in cache:
+                contents[rel] = cache[key]
+                continue
             try:
                 if local_tree is not None:
                     src = local_tree / kind / rel
-                    contents[rel] = src.read_text(encoding="utf-8")
+                    text = src.read_text(encoding="utf-8")
                 elif kind == "cef":
-                    contents[rel] = fetch_cef_file(cef_commit, rel)
+                    text = fetch_cef_file(cef_commit, rel)
                 else:
-                    contents[rel] = fetch_chromium_file(chromium_version, rel)
+                    text = fetch_chromium_file(chromium_version, rel)
+                cache[key] = text
+                contents[rel] = text
             except (OSError, ValueError) as exc:
                 errors.append(f"{name}: failed to load {kind}/{rel}: {exc}")
                 continue
