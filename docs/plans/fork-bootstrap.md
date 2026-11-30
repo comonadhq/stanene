@@ -81,6 +81,7 @@ Done when. The name gate prints 0 on main, and replayed bump and sync fixtures e
 | D25 | decision | The Apple Developer organization account is Comonad, Team ID 2NXKTJVY86. It signs every public build | A new account for the browser | one-way | user R1 | ADR 0002 D1 |
 | D26 | goal | The owner gets a builder Mac with 32 GB RAM and a 500 GB SSD, and asks counsel about codec patents and the GPL credit text, before S3 and S4 | Stock CEF with no H.264 | two-way | user R2 | plan |
 | D27 | decision | The personal GitHub account `vahaah` holds public `vahaah/stanene` with zero secrets (unlimited free Actions and free branch rulesets) and private `vahaah/stanene-upstream` beside CoCode | New GitHub organization `comonadhq`, or secrets on `vahaah/stanene` | two-way | user R5 | plan |
+| D28 | decision | Crash reports stay opt-in mail to `hello@comonad.co.uk` with local dSYM symbolization, Google Safe Browsing stays off with explicit disclosure, and security reports go to `security@comonad.co.uk` | PostHog crash service or Google Safe Browsing key | two-way | user R6 | ADR 0005 |
 
 ## Domain and effects
 
@@ -124,27 +125,26 @@ Fog. It needs a builder Mac with 32 GB RAM, a 500 GB SSD, macOS 26.6 and Xcode 2
 
 ### S5 Launch and memory budgets gate each engine bump
 
-State. now
+State. done
 Lane. fork
-Depends on. S2
-Exit.
-- Given an ad-hoc release bundle, `scripts/bench_budget.py measure` runs offline with at least 5 launches, 5 weighings, 0 errors, and page-ready proof. [criterion:BENCH-1]
-- Given hosted `macos-26` CI runs, `docs/benchmarks/budgets.json` enforces data-backed limits, and `docs/benchmarks/baseline.md` records median, range, variance, and process roles. [criterion:BENCH-2]
-- Given changes to engine pins, `Cargo.lock`, `patches/`, `xtask/`, `scripts/bench_budget.py`, or `docs/benchmarks/budgets.json`, CI runs the benchmark gate inside `Check`. [criterion:BENCH-3]
-Proof. `python3 -I -m unittest discover -s scripts -p 'test_*.py' && python3 -I scripts/bench_budget.py check --results smoke-out/bench.json --budgets docs/benchmarks/budgets.json`
-Baseline. S2 runs `scripts/smoke_test.py` on release bundles with no automated launch or memory measurement and no CI budget gate.
-
-| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
-|---|---|---|---|---|---|---|---|---|
-| 1 | Add offline deterministic benchmark runner, budget evaluator, and unit tests | W1 | a | scripts/bench_budget.py, scripts/test_bench_budget.py | D10, D12 | Runner measures launch window, first-page ready, 1-tab memory, and 10-tab memory with zero network dependencies and 0 errors [criterion:BENCH-1] | `python3 -I -m unittest discover -s scripts -p 'test_bench_budget.py'` | report |
-| 2 | Wire release-bundle benchmark and budget check into CI and path classifier | W1 | b | .github/workflows/ci.yml, scripts/ci_changes.py, scripts/test_ci_changes.py, docs/benchmarks/budgets.json | D10, D12 | Engine bump and budget paths trigger release benchmark and budget check in CI with `actionlint`, `zizmor`, and `ruff` clean [criterion:BENCH-3] | `python3 -I -m unittest discover -s scripts -p 'test_ci_changes.py'` | report |
-| 3 | Calibrate budgets from hosted `macos-26` CI measurements, enforce thresholds, and record baseline report | W2 | integrator | docs/benchmarks/budgets.json, docs/benchmarks/baseline.md, docs/plans/fork-bootstrap.md | D10 | `mode: "enforce"` passes on hosted `macos-26` CI and `baseline.md` documents median, range, variance, and process roles [criterion:BENCH-2] | `python3 -I scripts/bench_budget.py check --results smoke-out/bench.json --budgets docs/benchmarks/budgets.json` | report |
 
 ### S6 The fork has crash reports, a Safe Browsing decision, a support mailbox and a known-limits page
 
-State. later
+State. now
+Lane. fork
 Depends on. S3
-Fog. The upstream app has no Safe Browsing key. The fork has no crash service after D9.
+Exit.
+- Given ADR 0005 and `docs/operations.md`, crash reports use mail to `hello@comonad.co.uk`, and Safe Browsing stays off with mitigations. [criterion:OPS-1]
+- Given `website/`, `npm --prefix website run check && npm --prefix website run build` emits `/#known-issues`, `/known-limits`, and updated `/privacy`. [criterion:SITE-1]
+- Given `scripts/name_gate.py` and `astack check-plan docs/plans/fork-bootstrap.md`, all repo docs and website checks pass with zero residuals. [criterion:DOC-1]
+Proof. `npm --prefix website run check && npm --prefix website run build && python3 -I scripts/name_gate.py && astack check-plan docs/plans/fork-bootstrap.md`
+Baseline. Trunk has 0 `#known-issues` anchors, 0 `/known-limits` pages, and 0 operational ADRs for crash reports or Safe Browsing.
+
+| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Record ADR 0005 and operations runbook for crash reports, Safe Browsing, and support mailboxes | W1 | a | docs/adr/0005-operations-crash-reports-and-safe-browsing.md, docs/adr/README.md, docs/operations.md | D6, D9, D22, D28 | ADR 0005 and `docs/operations.md` document opt-in mail crash triage, Safe Browsing posture, and `comonad.co.uk` mailboxes [criterion:OPS-1] | `python3 -I scripts/name_gate.py` | report |
+| 2 | Add `/known-limits` page, `#known-issues` anchor on `/`, and updated `/privacy` and footer links | W1 | b | website/src/layouts/Base.astro, website/src/pages/index.astro, website/src/pages/known-limits.astro, website/src/pages/privacy.astro | D6, D10, D28 | Astro typecheck and build pass, and built HTML includes `#known-issues`, `/known-limits`, and support links [criterion:SITE-1] | `npm --prefix website run check && npm --prefix website run build` | report |
+| 3 | Mark S5 done and promote S6 to active in the bootstrap plan | W2 | integrator | docs/plans/fork-bootstrap.md | D28 | Plan passes `astack check-plan` with 0 errors and 0 warnings [criterion:DOC-1] | `astack check-plan docs/plans/fork-bootstrap.md` | report |
 
 ## How each step runs
 
