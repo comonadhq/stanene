@@ -18,17 +18,18 @@
 # continuing that build.
 set -euo pipefail
 
-# The exact CEF the cef crate binds. A bump changes all three, and
-# docs/release.md has the routine.
-CEF_VERSION=158.0.6
-CEF_BRANCH=8127
-CEF_COMMIT=23f1736e2d5e65155607a588e09ab3efd254dd38
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+eval "$(python3 -I - "$ROOT/pins.json" <<'PY'
+import json, shlex, sys
+pins = json.loads(open(sys.argv[1], encoding="utf-8").read())
+for key, var in (("cef_version", "CEF_VERSION"), ("cef_branch", "CEF_BRANCH"), ("cef_commit", "CEF_COMMIT")):
+    print(f"{var}={shlex.quote(str(pins[key]))}")
+PY
+)"
 
 GN_DEFINES_FOR_CODECS="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome"
 REQUIRED_DISK_GB="${STANENE_CEF_DISK_GB:-200}"
 LAYOUT=cef_macos_aarch64
-
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${STANENE_CEF_WORK:-$HOME/cef-build}"
 # Our changes to Chromium and CEF. chromium-*.patch is for chromium/src and
 # cef-*.patch for the CEF inside it, each made with git diff in that tree.
@@ -243,7 +244,7 @@ fi
 check_machine
 build
 shopt -s nullglob
-archives=("$WORK"/chromium/src/cef/binary_distrib/"cef_binary_$CEF_VERSION+"*_macosarm64_minimal.tar.bz2)
+archives=("$WORK/chromium/src/cef/binary_distrib/cef_binary_$CEF_VERSION+"*_macosarm64_minimal.tar.bz2)
 [[ ${#archives[@]} -eq 1 ]] ||
   fail "expected one minimal distribution in binary_distrib, found ${#archives[@]}"
 package "${archives[0]}"

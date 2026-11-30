@@ -142,8 +142,6 @@ const INSTALLED_VERSION: u64 = 1;
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 /// The most the Store's answer to an update check may be.
 const MAX_UPDATE_ANSWER: u64 = 1024 * 1024;
-/// Asks the Web Store for the current package of an extension.
-const STORE_DOWNLOAD: &str = "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.0.0&acceptformat=crx3&x=id%3D";
 /// The ad blocker Stanene goes with.
 pub const UBLOCK_LITE: &str = "ddkjiahejlhfcafbddmgiahcphecmpfh";
 /// Which pinned extensions show beside the address, by folder.
@@ -1348,7 +1346,7 @@ pub fn stage_from_store(id: &str) -> Result<Staged, String> {
     if !is_extension_id(id) {
         return Err("that is not an extension id".into());
     }
-    let url = format!("{STORE_DOWNLOAD}{id}%26uc");
+    let url = updates::store_download_url(id);
     let response = ureq::get(&url)
         .call()
         .map_err(|error| format!("the download failed ({error})"))?;

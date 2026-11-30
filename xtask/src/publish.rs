@@ -38,13 +38,11 @@ fn git(root: &Path, args: &[&str]) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The Zed revision `scripts/vendor-gpui.sh` pins.
-fn pinned_zed_revision(script: &str) -> Option<&str> {
-    script
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("ZED_REV="))
-        .map(|rev| rev.trim().trim_matches('"'))
-        .filter(|rev| !rev.is_empty())
+/// The Zed revision `pins.json` pins.
+fn pinned_zed_revision(pins_json: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(pins_json).ok()?;
+    let rev = parsed.get("zed_rev")?.as_str()?.trim();
+    (!rev.is_empty()).then(|| rev.to_string())
 }
 
 /// The files a patch changes, from its `+++ b/` lines.
@@ -161,8 +159,8 @@ fn remake_patched(
 /// `--no-optional-locks` keeps git from refreshing vendor/zed's index.
 fn check_vendored_zed(root: &Path) -> anyhow::Result<String> {
     let zed = root.join("vendor/zed");
-    let script = fs::read_to_string(root.join("scripts/vendor-gpui.sh"))?;
-    let pinned = pinned_zed_revision(&script).context("scripts/vendor-gpui.sh has no ZED_REV")?;
+    let pins = fs::read_to_string(root.join("pins.json"))?;
+    let pinned = pinned_zed_revision(&pins).context("pins.json has no zed_rev")?;
     let vendor_git = |args: &[&str]| {
         let mut all = vec!["--no-optional-locks", "-C"];
         let zed = zed.to_string_lossy();
@@ -448,14 +446,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pinned_zed_revision_is_read_from_the_script() {
-        let script = "set -e\nZED_REV=ef075910c99ce2c8fd07da4174e7c3bb71513f35\nROOT=x\n";
+    fn the_pinned_zed_revision_is_read_from_pins_json() {
+        let json = r#"{"zed_rev": "ef075910c99ce2c8fd07da4174e7c3bb71513f35"}"#;
         assert_eq!(
-            pinned_zed_revision(script),
+            pinned_zed_revision(json).as_deref(),
             Some("ef075910c99ce2c8fd07da4174e7c3bb71513f35")
         );
-        assert_eq!(pinned_zed_revision("ZED_REV=\n"), None);
-        let ours = include_str!("../../scripts/vendor-gpui.sh");
+        assert_eq!(pinned_zed_revision(r#"{"zed_rev": ""}"#), None);
+        let ours = include_str!("../../pins.json");
         assert!(pinned_zed_revision(ours).is_some_and(|rev| rev.len() == 40));
     }
 
@@ -527,7 +525,7 @@ mod tests {
         let revision = check_vendored_zed(&root).unwrap();
         assert_eq!(
             Some(revision.as_str()),
-            pinned_zed_revision(&fs::read_to_string(root.join("scripts/vendor-gpui.sh")).unwrap())
+            pinned_zed_revision(&fs::read_to_string(root.join("pins.json")).unwrap()).as_deref()
         );
         assert!(!gpui_patches(&root).unwrap().is_empty());
     }

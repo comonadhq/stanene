@@ -2,14 +2,36 @@
 
 use std::cmp::Ordering;
 
-const CHECK_URL: &str =
-    "https://clients2.google.com/service/update2/crx?response=updatecheck&prodversion=158.0.0.0&acceptformat=crx3";
+const STORE_UPDATE_BASE: &str = "https://clients2.google.com/service/update2/crx";
 /// How many extensions go in one request, which is a URL and so has a limit.
 pub const BATCH: usize = 20;
 
+pub fn prod_version() -> String {
+    let chromium = gpui_cef::engine_version().map(|(_, chromium)| chromium);
+    prod_version_from(chromium)
+}
+
+fn prod_version_from(chromium: Option<&str>) -> String {
+    let major = chromium
+        .and_then(|version| version.split('.').next())
+        .filter(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("0");
+    format!("{major}.0.0.0")
+}
+
+pub fn store_download_url(id: &str) -> String {
+    format!(
+        "{STORE_UPDATE_BASE}?response=redirect&prodversion={}&acceptformat=crx3&x=id%3D{id}%26uc",
+        prod_version()
+    )
+}
+
 /// The address that asks about `(id, version)` pairs.
 pub fn check_url(extensions: &[(String, String)]) -> String {
-    let mut url = CHECK_URL.to_string();
+    let mut url = format!(
+        "{STORE_UPDATE_BASE}?response=updatecheck&prodversion={}&acceptformat=crx3",
+        prod_version()
+    );
     for (id, version) in extensions {
         url.push_str(&format!("&x=id%3D{id}%26v%3D{version}%26uc"));
     }
@@ -104,10 +126,17 @@ mod tests {
 
     #[test]
     fn the_address_asks_about_each_extension_and_its_version() {
+        let expected_prefix = format!(
+            "{STORE_UPDATE_BASE}?response=updatecheck&prodversion={}&acceptformat=crx3",
+            prod_version()
+        );
         assert_eq!(
             check_url(&[("a".into(), "1.2".into()), ("b".into(), "3".into())]),
-            format!("{CHECK_URL}&x=id%3Da%26v%3D1.2%26uc&x=id%3Db%26v%3D3%26uc")
+            format!("{expected_prefix}&x=id%3Da%26v%3D1.2%26uc&x=id%3Db%26v%3D3%26uc")
         );
+        assert_eq!(prod_version_from(Some("158.0.8127.89")), "158.0.0.0");
+        assert_eq!(prod_version_from(None), "0.0.0.0");
+        assert!(store_download_url("abc").contains(&format!("prodversion={}", prod_version())));
     }
 
     #[test]

@@ -736,7 +736,7 @@ class CodecPackaging(unittest.TestCase):
         )
 
     def test_the_result_has_the_layout_cef_dll_sys_reads(self):
-        version = re.search(r"^CEF_VERSION=(.+)$", self.script.read_text(), re.M).group(1)
+        version = json.loads((smoke.ROOT / "pins.json").read_text())["cef_version"]
         name = f"cef_binary_{version}+gabc+chromium-1_macosarm64_minimal"
         with tempfile.TemporaryDirectory() as out:
             result = self.package(name, out)
