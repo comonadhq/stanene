@@ -337,7 +337,15 @@ async fn run(
         "snapshot" => snapshot(connection, params, cx).await,
         "read" => {
             let (tab, target) = page_of(connection, params, cx).await?;
-            let text = off_main(cx, move || attach(&target)?.read().map_err(failed)).await?;
+            let live = acting_on(connection, tab, cx)?;
+            let text = off_main(cx, move || {
+                let page = attach_to_act(&target, &live)?;
+                let text = page.read().map_err(failed)?;
+                live.check()?;
+                Ok(text)
+            })
+            .await?;
+            acting_on(connection, tab, cx)?;
             Ok(json!({ "text": text, "tab": tab_name(tab) }))
         }
         "click" => click(connection, params, cx).await,
@@ -697,13 +705,15 @@ async fn arrive(
 ) -> Result<bool, Error> {
     let params = json!({ "tab": tab_name(tab) });
     let (_, target) = page_of(connection, &params, cx).await?;
-    off_main(cx, move || {
-        let page = attach(&target)?;
+    let live = acting_on(connection, tab, cx)?;
+    let loaded = off_main(cx, move || {
+        let page = attach_to_act(&target, &live)?;
         let until = std::time::Instant::now() + LOAD;
         // Going back within a page changes no document, so this only waits
         // a little for one.
         let change_by = std::time::Instant::now() + Duration::from_secs(3);
         while let Some(before) = &before {
+            live.check()?;
             let moved = page.document().is_ok_and(|now| &now != before);
             if moved || std::time::Instant::now() >= change_by {
                 break;
@@ -711,7 +721,13 @@ async fn arrive(
             std::thread::sleep(Duration::from_millis(50));
         }
         let left = until.saturating_duration_since(std::time::Instant::now());
-        let loaded = page.wait(Wait::Arrival, "", left).map_err(failed)?;
+        let Some(loaded) = page
+            .wait_while(Wait::Arrival, "", left, || live.is_live())
+            .map_err(failed)?
+        else {
+            return Err(live.check().unwrap_err());
+        };
+        live.check()?;
         // Chromium shows a page of its own where one could not be had. That
         // is no page to act on: say why instead.
         if page
@@ -730,7 +746,9 @@ async fn arrive(
         }
         Ok(loaded)
     })
-    .await
+    .await?;
+    acting_on(connection, tab, cx)?;
+    Ok(loaded)
 }
 
 fn describe_tab(
@@ -949,6 +967,7 @@ fn forget_refs(connection: u64, tab: u64, cx: &mut AsyncApp) {
 
 async fn snapshot(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result<Value, Error> {
     let (tab, target) = page_of(connection, params, cx).await?;
+    let live = acting_on(connection, tab, cx)?;
     let interactive = params
         .get("interactive")
         .and_then(Value::as_bool)
@@ -958,20 +977,29 @@ async fn snapshot(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result<
         .and_then(Value::as_str)
         .map(str::to_string);
     let (document, snapshot, heading): (String, Snapshot, String) = off_main(cx, move || {
-        let page = attach(&target)?;
+        let page = attach_to_act(&target, &live)?;
         // A page still loading has little to show yet. Not for long: some
         // pages never finish.
-        page.wait(Wait::Load, "", SNAPSHOT_LOAD).ok();
+        if page
+            .wait_while(Wait::Load, "", SNAPSHOT_LOAD, || live.is_live())
+            .ok()
+            == Some(None)
+        {
+            live.check()?;
+        }
+        live.check()?;
         let document = page.document().map_err(failed)?;
         let snapshot = page
             .snapshot(interactive, selector.as_deref())
             .map_err(failed)?;
         // Its first two lines: the title and the address.
         let read = page.read().unwrap_or_default();
+        live.check()?;
         let heading: Vec<&str> = read.lines().take(2).collect();
         Ok((document, snapshot, heading.join("\n")))
     })
     .await?;
+    acting_on(connection, tab, cx)?;
     let nodes = snapshot
         .refs
         .iter()
@@ -1038,13 +1066,19 @@ async fn element(
 
 /// After something was done to a page: gives it a moment, and if that sent
 /// it to another document, waits for that one and says where it is.
-fn followed(page: &Page, before: &str) -> Option<String> {
+fn followed(page: &Page, before: &str, live: &Live) -> Option<String> {
     std::thread::sleep(SETTLE);
-    if page.document().is_ok_and(|now| now == before) {
+    if !live.is_live() || page.document().is_ok_and(|now| now == before) {
         return None;
     }
-    page.wait(Wait::Arrival, "", FOLLOW).ok();
-    page.address().ok()
+    if page
+        .wait_while(Wait::Arrival, "", FOLLOW, || live.is_live())
+        .ok()
+        == Some(None)
+    {
+        return None;
+    }
+    live.is_live().then(|| page.address().ok()).flatten()
 }
 
 async fn click(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result<Value, Error> {
@@ -1067,7 +1101,7 @@ async fn click(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result<Val
         let page = attach_to_act(&target, &live)?;
         let before = page.document().map_err(failed)?;
         page.click_at(at, button, double).map_err(trouble)?;
-        Ok(followed(&page, &before))
+        Ok(followed(&page, &before, &live))
     })
     .await?;
     let text = match went {
@@ -1114,7 +1148,7 @@ async fn type_text(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result
         let before = page.document().map_err(failed)?;
         page.type_text(node, &text, clear, submit)
             .map_err(trouble)?;
-        Ok(followed(&page, &before))
+        Ok(followed(&page, &before, &live))
     })
     .await?;
     let then = if submit { ", and pressed Enter" } else { "" };
@@ -1156,7 +1190,7 @@ async fn press(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result<Val
         let page = attach_to_act(&target, &live)?;
         let before = page.document().map_err(failed)?;
         page.press(&key, &modifiers).map_err(trouble)?;
-        Ok(followed(&page, &before))
+        Ok(followed(&page, &before, &live))
     })
     .await?;
     let went = went.map_or(String::new(), |to| format!(" The page went to {to}."));
@@ -1265,11 +1299,21 @@ async fn wait(connection: u64, params: &Value, cx: &mut AsyncApp) -> Result<Valu
         .and_then(Value::as_u64)
         .unwrap_or(10_000);
     let timeout = Duration::from_millis(timeout.min(60_000));
-    let (_, target) = page_of(connection, params, cx).await?;
+    let (tab, target) = page_of(connection, params, cx).await?;
+    let live = acting_on(connection, tab, cx)?;
     let came = off_main(cx, move || {
-        attach(&target)?.wait(what, &value, timeout).map_err(failed)
+        let page = attach_to_act(&target, &live)?;
+        let Some(came) = page
+            .wait_while(what, &value, timeout, || live.is_live())
+            .map_err(failed)?
+        else {
+            return Err(live.check().unwrap_err());
+        };
+        live.check()?;
+        Ok(came)
     })
     .await?;
+    acting_on(connection, tab, cx)?;
     let text = match came {
         true => "It happened.",
         false => "It did not happen in time.",
@@ -1292,12 +1336,15 @@ async fn screenshot(connection: u64, params: &Value, cx: &mut AsyncApp) -> Resul
             (tab, target, None)
         }
     };
+    let live = acting_on(connection, tab, cx)?;
     let data = off_main(cx, move || {
-        attach(&target)?
-            .screenshot(node, full_page)
-            .map_err(trouble)
+        let page = attach_to_act(&target, &live)?;
+        let shot = page.screenshot(node, full_page).map_err(trouble)?;
+        live.check()?;
+        Ok(shot)
     })
     .await?;
+    acting_on(connection, tab, cx)?;
     Ok(json!({
         "text": format!("A picture of {}.", tab_name(tab)),
         "image": { "data": data, "mime": "image/png" },

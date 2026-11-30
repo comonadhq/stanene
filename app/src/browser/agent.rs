@@ -934,6 +934,8 @@ impl BrowserWindow {
             if agent.state == AgentState::Working {
                 agent.state = AgentState::TakenOver;
                 agent.cursor = None;
+                let entity = cx.entity_id();
+                crate::agent::on_window_paused(entity, cx);
                 cx.notify();
             }
         }

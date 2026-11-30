@@ -419,8 +419,15 @@ impl Page {
     }
 
     /// Waits until the page has loaded, shows `value` somewhere in its text,
-    /// or has `value` in its address. Says whether that came in time.
-    pub fn wait(&self, what: Wait, value: &str, timeout: Duration) -> Result<bool, String> {
+    /// or has `value` in its address. Returns `Ok(None)` if `still_live` turns
+    /// false before the condition is met.
+    pub fn wait_while(
+        &self,
+        what: Wait,
+        value: &str,
+        timeout: Duration,
+        still_live: impl Fn() -> bool,
+    ) -> Result<Option<bool>, String> {
         // The value goes in as a string of JSON, which is one of JavaScript.
         let value = Value::from(value).to_string();
         let question = match what {
@@ -433,17 +440,9 @@ impl Page {
             Wait::Text => format!("!!document.body && document.body.innerText.includes({value})"),
             Wait::Url => format!("location.href.includes({value})"),
         };
-        let until = Instant::now() + timeout;
-        loop {
-            // A page between two documents has nothing to ask yet.
-            if self.ask(&question).ok().and_then(|answer| answer.as_bool()) == Some(true) {
-                return Ok(true);
-            }
-            if Instant::now() >= until {
-                return Ok(false);
-            }
-            thread::sleep(LOOK_AGAIN);
-        }
+        Ok(poll_until(timeout, LOOK_AGAIN, still_live, || {
+            self.ask(&question).ok().and_then(|answer| answer.as_bool()) == Some(true)
+        }))
     }
 
     /// The page's text, for reading, with its title and address.
@@ -508,6 +507,27 @@ pub enum Wait {
     Arrival,
     Text,
     Url,
+}
+
+fn poll_until(
+    timeout: Duration,
+    step: Duration,
+    still_live: impl Fn() -> bool,
+    mut ready: impl FnMut() -> bool,
+) -> Option<bool> {
+    let until = Instant::now() + timeout;
+    loop {
+        if !still_live() {
+            return None;
+        }
+        if ready() {
+            return Some(true);
+        }
+        if Instant::now() >= until {
+            return Some(false);
+        }
+        thread::sleep(step);
+    }
 }
 
 /// A failure of a command that names an element: most often because the
@@ -744,5 +764,26 @@ mod tests {
             gone_or_failed("something else".into()),
             Trouble::Failed("something else".into())
         );
+    }
+
+    #[test]
+    fn poll_until_stops_immediately_when_cancelled() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let live = AtomicBool::new(true);
+        let calls = AtomicUsize::new(0);
+        let result = poll_until(
+            Duration::from_secs(60),
+            Duration::from_millis(1),
+            || live.load(Ordering::SeqCst),
+            || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                if n == 1 {
+                    live.store(false, Ordering::SeqCst);
+                }
+                false
+            },
+        );
+        assert_eq!(result, None);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

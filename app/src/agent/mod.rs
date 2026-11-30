@@ -111,14 +111,43 @@ impl Live {
         self.0.store(false, Ordering::SeqCst);
     }
 
+    pub(crate) fn is_live(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn check(&self) -> Result<(), Error> {
-        match self.0.load(Ordering::SeqCst) {
+        match self.is_live() {
             true => Ok(()),
             false => Err(Error::new(
                 code::REFUSED,
-                "That was not done: while it was on its way, the person turned agents off or \
-                 changed which spaces you may use. Call `spaces` to see where you are now.",
+                "That was not done: while it was on its way, the person took over, turned \
+                 agents off, or changed which spaces you may use. Call `spaces` to see where \
+                 you are now.",
             )),
+        }
+    }
+}
+
+pub(crate) fn on_window_paused(window_entity: gpui::EntityId, cx: &mut App) {
+    let Some(agents) = cx.try_global::<Agents>() else {
+        return;
+    };
+    let matching: Vec<u64> = agents
+        .agents
+        .iter()
+        .filter(|(_, agent)| {
+            agent
+                .window
+                .and_then(|window| window.entity(cx).ok())
+                .is_some_and(|entity| entity.entity_id() == window_entity)
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    let agents = cx.global_mut::<Agents>();
+    for id in matching {
+        if let Some(agent) = agents.agents.get_mut(&id) {
+            agent.live.end();
+            agent.live = Live::new();
         }
     }
 }
