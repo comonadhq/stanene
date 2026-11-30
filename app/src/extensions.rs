@@ -104,7 +104,7 @@ const PAGE_FILES: &[(&str, &str)] = &[
     ("welcome.html", include_str!("extensions/welcome.html")),
     ("welcome.js", include_str!("extensions/welcome.js")),
     ("welcome.css", include_str!("extensions/welcome.css")),
-    ("planet.js", include_str!("extensions/planet.js")),
+    ("lattice.js", include_str!("extensions/lattice.js")),
     ("about.html", include_str!("extensions/about.html")),
     ("about.js", include_str!("extensions/about.js")),
     ("probe.html", PROBE_PAGE),
