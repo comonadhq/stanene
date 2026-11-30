@@ -1,0 +1,5 @@
+Contact: https://github.com/vahaah/stanene/security/advisories/new
+Contact: mailto:security@comonad.co.uk
+Preferred-Languages: en
+Canonical: https://stanene.comonad.co.uk/.well-known/security.txt
+Expires: 2027-11-30T00:00:00.000Z

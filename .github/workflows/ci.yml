@@ -1,0 +1,350 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  name-gate:
+    name: Name gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Run hashed name, GPL, credit, and workflow security gate
+        run: python3 -I scripts/name_gate.py
+
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_macos: ${{ steps.filter.outputs.run_macos }}
+      run_website: ${{ steps.filter.outputs.run_website }}
+      run_release_smoke: ${{ steps.filter.outputs.run_release_smoke }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_REF" ]]; then
+            python3 -I scripts/ci_changes.py --base "origin/$BASE_REF" --github-output "$GITHUB_OUTPUT"
+          else
+            python3 -I scripts/ci_changes.py --force-all --github-output "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    name: Lint and supply chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+          components: rustfmt
+      - name: Check engine pins
+        run: python3 -I scripts/check_pins.py
+      - name: Check active CEF and Chromium patches
+        run: python3 -I scripts/check_cef_patches.py
+      - name: Run Python unit tests
+        run: python3 -I -m unittest discover -s scripts -p 'test_*.py'
+      - name: Run ruff on fork Python scripts
+        run: >-
+          uvx ruff==0.17.6 check
+          scripts/name_gate.py scripts/test_name_gate.py
+          scripts/ci_changes.py scripts/test_ci_changes.py
+          scripts/check_pins.py scripts/test_check_pins.py
+          scripts/check_cef_patches.py scripts/test_check_cef_patches.py
+          scripts/cef_bump.py scripts/test_cef_bump.py
+          scripts/zed_bump.py scripts/test_zed_bump.py
+      - name: Run shellcheck
+        run: >-
+          shellcheck -x
+          scripts/backup-profile.sh scripts/restore-profile.sh
+          scripts/build-cef-codecs.sh scripts/vendor-gpui.sh
+          scripts/symbolize-crash.sh xtask/dmg/render.sh website/og/render.sh
+      - name: Run actionlint and zizmor
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" -o "$tmp/actionlint.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
+          "$tmp/actionlint"
+          uvx zizmor==1.33.1 .github/workflows
+      - name: Run gitleaks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o "$tmp/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp" gitleaks
+          "$tmp/gitleaks" git --redact --config .gitleaks.toml
+      - name: OCR brand rasters against hashed name gate
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr >/dev/null
+          python3 -I - <<'PY'
+          import subprocess, sys
+          sys.path.insert(0, "scripts")
+          import name_gate
+          for rel in ("xtask/dmg/background.tiff", "website/public/og.png"):
+              out = subprocess.run(
+                  ["tesseract", rel, "stdout"],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              ).stdout
+              if "stanene" not in out.lower():
+                  raise SystemExit(f"OCR positive control failed: expected 'stanene' in {rel}, got {out!r}")
+              hits = name_gate.scan_text_hashed(out)
+              if hits:
+                  raise SystemExit(f"OCR found {len(hits)} banned match(es) in {rel}")
+              print(f"OCR clean: {rel}")
+          PY
+      - name: Read engine pins for vendor cache
+        id: pins
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          pins = json.load(open("pins.json", encoding="utf-8"))
+          print(f"zed_rev={pins['zed_rev']}")
+          PY
+      - name: Restore vendored Zed cache
+        id: zed-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Vendor gpui
+        if: steps.zed-cache.outputs.cache-hit != 'true'
+        run: bash scripts/vendor-gpui.sh
+      - name: Save vendored Zed cache
+        if: steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Check Rust formatting
+        run: cargo fmt --check
+      - name: Run cargo-deny over workspace and vendored Zed
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          arguments: ""
+          command-arguments: advisories licenses bans sources
+
+  website:
+    name: Website
+    needs: [changes]
+    if: needs.changes.outputs.run_website == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install, typecheck, and build website
+        working-directory: website
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run build
+
+  macos:
+    name: macOS build, test, and smoke
+    needs: [changes]
+    if: needs.changes.outputs.run_macos == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read engine pins
+        id: pins
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          pins = json.load(open("pins.json", encoding="utf-8"))
+          print(f"cef_version={pins['cef_version']}")
+          print(f"chromium_version={pins['chromium_version']}")
+          print(f"zed_rev={pins['zed_rev']}")
+          PY
+      - name: Restore vendored Zed cache
+        id: zed-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Vendor gpui
+        if: steps.zed-cache.outputs.cache-hit != 'true'
+        run: bash scripts/vendor-gpui.sh
+      - name: Save vendored Zed cache
+        if: steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Restore CEF distribution cache
+        id: cef-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.cef_version }}-stock
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Configure SDK C++ headers and ninja
+        run: |
+          sdk="$(xcrun --show-sdk-path)"
+          echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-nostdinc++ -isystem ${sdk}/usr/include/c++/v1" >> "$GITHUB_ENV"
+          command -v ninja >/dev/null || brew install ninja
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Verify CEF distribution integrity
+        id: cef-ready
+        env:
+          CEF_VERSION: ${{ steps.pins.outputs.cef_version }}
+          CHROMIUM_VERSION: ${{ steps.pins.outputs.chromium_version }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os, pathlib
+          cef_ver = os.environ["CEF_VERSION"]
+          chr_ver = os.environ["CHROMIUM_VERSION"]
+          cef_dir = pathlib.Path.home() / ".local/share/cef" / cef_ver
+          matches = list(cef_dir.glob("cef_macos_*/archive.json"))
+          if not matches:
+              raise SystemExit(f"missing CEF archive.json under {cef_dir}")
+          arch_file = matches[0]
+          meta = json.loads(arch_file.read_text(encoding="utf-8"))
+          name = meta.get("name", "")
+          sha1 = meta.get("sha1", "")
+          if cef_ver not in name or chr_ver not in name:
+              raise SystemExit(f"CEF archive.json mismatch: {name!r} vs {cef_ver} / {chr_ver}")
+          framework = arch_file.parent / "Chromium Embedded Framework.framework"
+          if not framework.is_dir():
+              raise SystemExit(f"missing CEF framework at {framework}")
+          tarball = cef_dir / name
+          if tarball.is_file():
+              h = hashlib.sha1()
+              with tarball.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      h.update(chunk)
+              actual = h.hexdigest()
+              if actual != sha1:
+                  raise SystemExit(f"CEF archive SHA-1 mismatch: {actual} != {sha1}")
+          print(f"CEF verified: {name} (sha1={sha1})")
+          PY
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Save CEF distribution cache
+        if: steps.cef-cache.outputs.cache-hit != 'true' && steps.cef-ready.outputs.ready == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.cef_version }}-stock
+      - name: Unit tests
+        run: cargo test --workspace --locked
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc -p gpui-cef --no-deps --locked
+      - name: Build dev bundle
+        run: cargo run -p xtask --locked
+      - name: Smoke test dev bundle
+        run: python3 scripts/smoke_test.py --bundle target/bundle/stanene-browser.app --out smoke-out/dev
+      - name: Build release bundle
+        if: needs.changes.outputs.run_release_smoke == 'true'
+        run: cargo run -p xtask --locked -- release
+      - name: Smoke test release bundle
+        if: needs.changes.outputs.run_release_smoke == 'true'
+        run: python3 scripts/smoke_test.py --bundle "target/release-bundle/Stanene Browser.app" --out smoke-out/release
+      - name: Measure disk usage
+        if: always()
+        run: |
+          df -h
+          du -sh target "$HOME/.local/share/cef" vendor 2>/dev/null || true
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: smoke-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: smoke-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  check:
+    name: Check
+    needs: [name-gate, changes, lint, website, macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify required jobs succeeded
+        env:
+          NAME_GATE: ${{ needs.name-gate.result }}
+          CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint.result }}
+          WEBSITE: ${{ needs.website.result }}
+          MACOS: ${{ needs.macos.result }}
+          RUN_WEBSITE: ${{ needs.changes.outputs.run_website }}
+          RUN_MACOS: ${{ needs.changes.outputs.run_macos }}
+        run: |
+          set -euo pipefail
+          fail=0
+          for name in NAME_GATE CHANGES LINT; do
+            val="${!name}"
+            echo "$name=$val"
+            if [[ "$val" != "success" ]]; then fail=1; fi
+          done
+          echo "WEBSITE=$WEBSITE (expected=$RUN_WEBSITE)"
+          if [[ "$RUN_WEBSITE" == "true" && "$WEBSITE" != "success" ]]; then fail=1; fi
+          if [[ "$RUN_WEBSITE" != "true" && "$WEBSITE" != "skipped" && "$WEBSITE" != "success" ]]; then fail=1; fi
+          echo "MACOS=$MACOS (expected=$RUN_MACOS)"
+          if [[ "$RUN_MACOS" == "true" && "$MACOS" != "success" ]]; then fail=1; fi
+          if [[ "$RUN_MACOS" != "true" && "$MACOS" != "skipped" && "$MACOS" != "success" ]]; then fail=1; fi
+          exit "$fail"

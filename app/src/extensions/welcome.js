@@ -15,7 +15,7 @@ let askUsage = false;
 let at = null;
 let turn = 0;
 
-stanenePlanet.turning($('planet'));
+staneneLattice.turning($('lattice'));
 
 // The usage step is there only while there is a question to ask, and the
 // Safari one only once Safari has been picked to import from.

@@ -45,12 +45,9 @@ futures = "0.3"
 # Reading other browsers' history and keeping what came of it for the command
 # bar. The SQLite that comes with macOS, so nothing has to be compiled or
 # shipped.
-rusqlite = "0.32"
+rusqlite = "0.41"
 
 [dev-dependencies]
-# Signing test packages: `ring` can check an RSA signature but not make a key.
-rsa = { version = "0.9", features = ["sha2"] }
-rand = "0.8"
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

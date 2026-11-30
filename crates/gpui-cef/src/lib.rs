@@ -2,16 +2,14 @@
 //!
 //! The backend is chosen per platform:
 //!
-//! | OS      | Engine                        | How it is composited |
-//! |---------|-------------------------------|----------------------|
-//! | macOS   | Chromium (CEF)                | Rendered off-screen and drawn as an ordinary gpui element, so it takes part in gpui's paint order: it can be clipped, rounded, and have other elements drawn on top of it. |
-//! | Windows | WebView2 (wry)                | A native child window parented to the gpui window and kept in sync with the laid-out rect. Being a child HWND, it is **always in front of** everything gpui draws. |
+//! | OS    | Engine         | How it is composited |
+//! |-------|----------------|----------------------|
+//! | macOS | Chromium (CEF) | Rendered off-screen and drawn as an ordinary gpui element, so it takes part in gpui's paint order: it can be clipped, rounded, and have other elements drawn on top of it. |
 //!
 //! Why Chromium on macOS: `WKWebView` can only be attached as a child view, so it
 //! never becomes part of gpui's scene — no rounded clipping, nothing on top of
 //! it. CEF supports off-screen rendering, which makes the page just another
-//! texture gpui can composite. WebView2 has no public off-screen API, so the
-//! Windows backend uses the straightforward child-window approach.
+//! texture gpui can composite.
 //!
 //! # Usage
 //!

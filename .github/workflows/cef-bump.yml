@@ -1,0 +1,82 @@
+name: CEF bump
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      replay:
+        description: Optional path to saved sample fixture JSON for deterministic replay
+        type: string
+        default: ""
+      dry_run:
+        description: Print actions without modifying GitHub
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cef-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.repository == 'vahaah/stanene'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+      - name: Read Zed pin for workspace bootstrap
+        id: pins
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          pins = json.load(open("pins.json", encoding="utf-8"))
+          print(f"zed_rev={pins['zed_rev']}")
+          PY
+      - name: Restore vendored Zed cache
+        id: zed-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Vendor gpui for cargo update
+        if: steps.zed-cache.outputs.cache-hit != 'true'
+        run: bash scripts/vendor-gpui.sh
+      - name: Save vendored Zed cache
+        if: steps.zed-cache.outputs.cache-hit != 'true' && hashFiles('vendor/zed/Cargo.toml') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: vendor/zed
+          key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
+      - name: Run CEF bump classifier and updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLAY_PATH: ${{ inputs.replay }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$REPLAY_PATH" ]]; then
+            args+=(--replay "$REPLAY_PATH")
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 -I scripts/cef_bump.py "${args[@]}"

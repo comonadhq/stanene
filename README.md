@@ -279,9 +279,7 @@ set up, and what to do about your cookies first, is in [docs/release.md](docs/re
 - **Alloy-style pages.** Windowed pages on macOS are forced to CEF's Alloy style, so
   there is no Chrome UI to fall back on, and `chrome://history`, `settings` and
   friends are refused.
-- **macOS only.** The app is macOS-specific and the Windows job has been removed
-  from CI. `crates/gpui-cef/src/platform/wry` is unmaintained and no longer built.
-  Treat it as history.
+- **macOS only.** The app is macOS-specific; the dead Windows `wry` backend has been removed.
 - **Partly unproven.** The smoke test, the release bundle, signing, notarizing and
   the updater were written away from a Mac: they are typechecked and their logic
   is tested. CI's macOS job runs the smoke test on dev and ad-hoc release bundles
@@ -365,7 +363,6 @@ crates/gpui-cef/        the engine layer
     nsapp.rs            retrofit CefAppProtocol onto NSApp
     pump.rs             drive CEF from a CFRunLoopTimer
   src/platform/unsupported.rs   the stub backend other platforms build against
-  src/platform/wry/     Windows, unmaintained
 xtask/                  bundling, release, signing, notarizing, installing
   entitlements/         one file per kind of process
   updates.json          the update feed and public key

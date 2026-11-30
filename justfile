@@ -81,3 +81,10 @@ fmt:
 
 clippy:
     cargo clippy --workspace --all-targets
+
+check-changed:
+    python3 -I scripts/name_gate.py
+    python3 -I scripts/check_pins.py
+    python3 -I -m unittest discover -s scripts -p 'test_*.py'
+    cargo fmt --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
