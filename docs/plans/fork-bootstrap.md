@@ -55,7 +55,7 @@ Done when. The name gate prints 0 on main, and replayed bump and sync fixtures e
 | # | Kind | Decision | Rejected | Door | Settled | Record |
 |---|---|---|---|---|---|---|
 | D1 | goal | This plan ships the fork and its automation. Features go to a later programme plan | Features in this plan | two-way | user R1 | plan |
-| D2 | decision | A standalone repo that stays open source. It starts private, and goes public after a scan of every ref and every PR text finds 0 old words | GitHub fork button, which shows its parent and must stay public | one-way | user R1 | ADR 0001 D1 |
+| D2 | decision | A standalone public repo (`https://github.com/vahaah/stanene`) with zero secrets. Published after a full-ref mirror and GitHub API scan found 0 old words and 0 secrets | GitHub fork button, or storing repo secrets in the public fork | one-way | user R5 | ADR 0001 D1 |
 | D3 | tech | A private tooling repo holds the rename tool, the rules and the raw upstream. The fork holds only renamed content | cocode pattern with exempt paths in the fork | one-way | user R1 | ADR 0001 D2 |
 | D4 | tech | The bot replays each upstream commit, renamed, onto `upstream-renamed`, and opens `sync/upstream` to main. Sync PRs merge with merge commits | Raw merge, 9 conflict hunks and 5 leaks | two-way | evidence | ADR 0001 D3 |
 | D5 | decision | History starts from the renamed upstream commits with upstream authors and comments. Each has an `Upstream-Commit:` or `Rule-Change:` trailer. The comment rule covers only lines the fork changes | One fresh import commit | one-way | user R1 | ADR 0001 D4 |
@@ -67,9 +67,9 @@ Done when. The name gate prints 0 on main, and replayed bump and sync fixtures e
 | D11 | rule | The name gate compares hashed word windows, so it needs no secret. It runs on every event with no path filter, and it fails on an empty list | A secret, which Dependabot and fork PRs do not get | two-way | user R1 | ADR 0001 D5 |
 | D12 | tech | CI follows cocode with one required `Check`, SHA pins, least privilege, timeouts, PR-only cancel and caches saved on failure. CI uploads logs, never app bundles | Upstream CI | two-way | user R1 | cocode-ci.md 4 |
 | D13 | tech | Gates add `cargo deny` over vendored Zed, gitleaks, actionlint, zizmor, ruff, shellcheck, a website build and a CEF hash check. Fix each reachable advisory. The owner approves an ignore list with its count | No supply-chain gates | two-way | user R1 | upstream-audit.md 9 |
-| D14 | tech | A script grown from the CEF watch runs every 6 h, owns one pin source and opens bump PRs at three levels. Its App has no Workflows write | Renovate or Dependabot for CEF | two-way | evidence | cef-updates.md 6.7 |
+| D14 | tech | A script grown from the CEF watch runs every 6 h, owns one pin source and opens bump PRs at three levels using scoped `github.token` with zero repo secrets and no Workflows write | Renovate or Dependabot for CEF, or storing bot secrets in the public repo | two-way | user R5 | cef-updates.md 6.7 |
 | D15 | rule | Patch bumps, security catch-ups and clean sync PRs merge when green and up to date. PRs that touch workflows, build scripts, patches or sources need a person | Auto-merge for all, or for none | two-way | user R1 | spec review SYNC-1 |
-| D16 | rule | A CEF major bump needs a person. An AI fixer runs 3 rounds at most, on bot branches only, with a spend cap | Auto-merge for majors | two-way | user R1 | cef-updates.md 6.5 |
+| D16 | rule | A CEF major bump needs a person. AI major-bump repairs run locally or from private tooling, never with API keys stored in the public repo | Auto-merge for majors, or storing `ANTHROPIC_API_KEY` in public repo secrets | two-way | user R5 | cef-updates.md 6.5 |
 | D17 | tech | A weekly bot bumps the Zed revision with `git apply --3way`, and opens an issue when a patch fails. The gpui patches go to Zed after a CLA check | Manual Zed bumps | two-way | user R1 | upstream-audit.md 7 |
 | D18 | tech | Dependabot updates other crates and actions, and ignores `cef`, `cef-dll-sys` and `download-cef` | One tool for all | two-way | user R1 | cef-updates.md 6.1 |
 | D19 | tech | The repo has AGENTS.md, a CLAUDE.md that points at it, `.astack/profile.json`, a hardening profile and SECURITY.md | No agent files | two-way | user R1 | cocode-ci.md 5.9 |
@@ -80,7 +80,7 @@ Done when. The name gate prints 0 on main, and replayed bump and sync fixtures e
 | D24 | decision | The new name is Stanene, slug `stanene`, a 2D tin topological insulator with zero-resistance edges. An attorney clears it before the first push. CoBind is the fallback | Infon, one letter from live INFOR marks and corrected to "information". Gluon, taken by a Firefox fork build tool and Homebrew | one-way | user R4 | ADR 0004 D1 |
 | D25 | decision | The Apple Developer organization account is Comonad, Team ID 2NXKTJVY86. It signs every public build | A new account for the browser | one-way | user R1 | ADR 0002 D1 |
 | D26 | goal | The owner gets a builder Mac with 32 GB RAM and a 500 GB SSD, and asks counsel about codec patents and the GPL credit text, before S3 and S4 | Stock CEF with no H.264 | two-way | user R2 | plan |
-| D27 | decision | The personal GitHub account `vahaah` holds `vahaah/stanene`, public after the scan, and the private `vahaah/stanene-upstream` beside CoCode | New GitHub organization `comonadhq` | two-way | user R4 | plan |
+| D27 | decision | The personal GitHub account `vahaah` holds public `vahaah/stanene` with zero secrets (unlimited free Actions and free branch rulesets) and private `vahaah/stanene-upstream` beside CoCode | New GitHub organization `comonadhq`, or secrets on `vahaah/stanene` | two-way | user R5 | plan |
 
 ## Domain and effects
 
@@ -103,30 +103,13 @@ rung R2
 
 ### S1 The mirror bot writes a renamed upstream branch that passes the upstream gates
 
-State. now
+State. done
 Lane. tooling
-Depends on. None.
-Exit.
-- Given the 9 upstream commits, when the bot runs, then `upstream-renamed` has 9 commits and the gate prints 0. [criterion:BIN-1] [criterion:WORDLIST-1]
-- Given a clean mirror, when the bot runs again, then it writes 0 commits and opens 0 PRs. [criterion:BOOT-1]
-- Given 1 new upstream commit, when the bot runs, then it opens exactly 1 PR, and a lost PR comes back on the next run. [criterion:MIRROR-1]
-- Given an upstream change to a binary, the license, `.github/` or the history, then the bot writes 0 commits and opens 1 tooling issue. [criterion:SYNC-1]
-- Given the renamed tip, when the gate suite runs, then 996 Rust tests and 85 Python tests pass. That is upstream less the 11 migration tests that D7 deletes. [criterion:PREPUSH-1]
-Proof. `python3 -I -m unittest discover -s rebrand && python3 -I rebrand/mirror.py --dry-run --check`
-Baseline. The gate prints 1888 on upstream v0.1.3, and 6 on the prototype tree, all in `DS_Store`.
-
-| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
-|---|---|---|---|---|---|---|---|---|
-| 1 | Port the prototype rule engine with path renames, a binary scan, a hashed word list and a slug length check | W1 | a | rebrand/rename.py, rebrand/test_rename.py | D3, D6, D11 | A synthetic pair passes, a 9-letter slug fails, a second run changes no byte [criterion:NAME-LEN] | `python3 -I -m unittest rebrand.test_rename` | report |
-| 2 | Write the rules, overlays and drop list for the real name | W2 | a | rebrand/rules.json, rebrand/overlays/ | D7, D8, D9, D10, D24 | 0 upstream keys, 0 unknown hosts, 0 brand names in page globals [criterion:KEYS-1] [criterion:ENDPOINT-1] [criterion:FINGERPRINT-1] | `python3 -I rebrand/rename.py --check` | report |
-| 3 | Build the mirror writer with pinned rustfmt, a sorted Cargo.lock, upstream authors, trailers and renamed PR text | W2 | b | rebrand/mirror.py, rebrand/test_mirror.py | D4, D5 | 9 commits with exact identities, and a PR body from a raw old-name subject passes the gate [criterion:META-1] | `python3 -I -m unittest rebrand.test_mirror` | report |
-| 4 | Run the upstream gate suite on the renamed tip with placeholder art | W3 | a | rebrand/gates.sh | D6 | Counts match upstream, and `crash-restore` is the only smoke FAIL | `bash rebrand/gates.sh` | report |
-| 5 | Add the daily mirror workflow with a concurrency group, reconcile runs, conflict labels and tooling issues | W3 | b | .github/workflows/mirror.yml | D4, D15 | A fixture conflict gives an open labelled PR, auto-merge off and 1 issue [criterion:SYNC-2] | `gh workflow run mirror.yml -f fixture=conflict` | report |
-| 6 | Push `upstream-renamed` and main at the same tip | W4 | integrator | .github/workflows/mirror.yml#bootstrap | D2, D5, D6, D24 | The clearance record exists, and both branches point at one SHA [criterion:TM-1] | `git ls-remote origin upstream-renamed main` | approve one-way |
 
 ### S2 The fork main is green with cocode-grade gates, the engine bots and new art
 
-State. next
+State. now
+Lane. fork
 Depends on. S1
 Exit.
 - Given a PR with 1 old word outside the credit block, a second credit block or a changed LICENSE, then `Check` fails. [criterion:GATE-1] [criterion:GATE-2] [criterion:CREDIT-1] [criterion:GPL-1]
@@ -134,9 +117,18 @@ Exit.
 - Given replayed index samples, the bump bot opens 1 PR that passes the pin and patch checks. A 160 crate opens with auto-merge off. [criterion:PINS-1] [criterion:PATCH-1] [criterion:CLASSIFY-1] [criterion:DONE-1]
 - Given a Zed release, the bot opens 1 PR when the 3 patches apply, and 1 issue with 0 PRs when one fails. [criterion:ZED-1]
 - Given main, `Check` passes 3 runs in a row and the smoke job passes 5 reruns on one SHA. [criterion:GREEN-1]
-- Given the repo, gitleaks finds 0, `cargo deny` exits 0, and no fork token has Workflows write. [criterion:SUPPRESS-1] [criterion:APP-1]
+- Given the repo, gitleaks finds 0, `cargo deny` exits 0, and no fork workflow uses repo secrets or Workflows write. [criterion:SUPPRESS-1] [criterion:APP-1]
 - Given the art sources, the DMG and website build pass and OCR finds 0 old words. Rulesets match D4 and D15. [criterion:ART-1] [criterion:RULESET-1] [criterion:SERIAL-1]
 Proof. `gh run list --workflow ci.yml --branch main --limit 3 --json conclusion`
+Baseline. Upstream CI ran 11 times on main with 0 green runs.
+
+| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Remove dead Windows wry backend and port credited CGColor and crash-restore fixes | W1 | a | crates/gpui-cef/, app/src/window_chrome.rs, app/src/browser/pages.rs | D20, D21 | `crash-restore` and workspace tests pass | `cargo test --workspace --locked` | report |
+| 2 | Add fork-owned brand icons, DMG layout and raster, Astro website, OG image, notices, and welcome lattice | W1 | b | app/assets/, app/src/extensions/, xtask/dmg/, website/ | D9, D10, D23 | Website builds and OCR reports 0 old words [criterion:ART-1] | `npm --prefix website run build` | report |
+| 3 | Unify engine pins in `pins.json` and add pin, patch, CEF bump, and Zed bump scripts | W2 | a | pins.json, scripts/check_pins.py, scripts/check_cef_patches.py, scripts/cef_bump.py, scripts/zed_bump.py | D14, D16, D17 | Replay fixtures and patch checks pass [criterion:PINS-1] [criterion:PATCH-1] [criterion:ZED-1] | `python3 -I -m unittest discover -s scripts -p 'test_*.py'` | report |
+| 4 | Add `cargo-deny`, `gitleaks`, zero-secrets cocode CI, hashed `name_gate.py`, and agent docs | W2 | b | deny.toml, .gitleaks.toml, .github/workflows/, scripts/name_gate.py, AGENTS.md | D11, D12, D13, D18, D19 | `cargo-deny`, `gitleaks`, `actionlint`, `zizmor`, and `name_gate` report 0 findings [criterion:SUPPRESS-1] [criterion:APP-1] | `python3 -I scripts/name_gate.py` | report |
+| 5 | Publish `vahaah/stanene` after full-ref scan, enforce branch rulesets, merge PR #1, and prove green `main` | W3 | integrator | .github/workflows/ci.yml, docs/plans/fork-bootstrap.md | D2, D4, D15, D27 | Public repo has 0 leaks and 0 secrets, rulesets active, and `Check` passes 3 main runs [criterion:PUBLISH-1] [criterion:RULESET-1] [criterion:GREEN-1] | `gh run list --workflow ci.yml --branch main --limit 3` | report |
 
 ### S3 A tagged version ships as a signed, notarized build with a signed feed
 
@@ -168,10 +160,10 @@ Fog. The upstream app has no Safe Browsing key. The fork has no crash service af
 ## How each step runs
 
 - S1 runs in the private tooling repo. Its paths are relative to that repo. The fork gets only the pushed branches and the sync PRs.
-- The owner creates both repos under `vahaah`, both GitHub Apps and the secrets before S1 step 6. Steps 1 to 5 can build locally before that. These are owner gates.
-- The attorney clearance of Stanene comes before S1 step 6. Steps 1 to 5 can run before it.
-- S1 step 6 is a one-way door. Its checkpoint names the attorney clearance and the final D6 values.
-- The public flip waits for a mirror clone scan of every ref, `refs/pull/*`, issue, PR and release text. [criterion:PUBLISH-1]
+- `vahaah/stanene` is public with zero repository secrets, and `name_gate.py` blocks any `secrets.*` reference in public workflows.
+- `vahaah/stanene-upstream` stays private for raw upstream mirroring and holds `UPSTREAM_REPO_URL`.
+- The public flip passed `[criterion:PUBLISH-1]` with 0 mirror leaks, 0 GitHub metadata leaks, 0 `gitleaks` hits, and 0 repository secrets.
+- Branch rulesets `protect-main` and `protect-upstream-renamed` are active on public `vahaah/stanene`.
 
 ## Proof
 

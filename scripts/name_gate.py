@@ -55,6 +55,7 @@ USES_RE = re.compile(r"""^\s*-?\s*uses:\s*['"]?([^\s#'"]+)['"]?(?:\s*(#.*))?$"""
 HEX40_USES_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 APP_WORKFLOWS_WRITE_RE = re.compile(r"""permission-workflows\s*:\s*['"]?write['"]?""")
 WORKFLOWS_WRITE_RE = re.compile(r"""(?:^|[{,\s])['"]?workflows['"]?\s*:\s*['"]?write['"]?""", re.MULTILINE)
+SECRETS_REF_RE = re.compile(r"\bsecrets\.[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _all_entries(manifest: dict[str, Any], *, include_tree_only: bool = True) -> list[dict[str, Any]]:
@@ -287,6 +288,8 @@ def check_workflows_security(root: pathlib.Path) -> list[str]:
             errors.append(f"{rel}: fork workflow requests permission-workflows: write (violates APP-1)")
         if WORKFLOWS_WRITE_RE.search(text):
             errors.append(f"{rel}: workflow requests workflows: write (violates APP-1)")
+        if SECRETS_REF_RE.search(text):
+            errors.append(f"{rel}: public workflow references repo secrets (violates zero-secrets rule)")
 
     pr_assets = root / ".github/pr-assets"
     if pr_assets.exists() and any(pr_assets.rglob("*")):

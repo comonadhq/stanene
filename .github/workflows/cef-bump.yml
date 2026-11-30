@@ -35,16 +35,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Mint bot App token
-        id: app-token
-        if: vars.BOT_APP_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -76,11 +66,9 @@ jobs:
           key: zed-${{ runner.os }}-${{ steps.pins.outputs.zed_rev }}-${{ hashFiles('patches/gpui-*.patch') }}
       - name: Run CEF bump classifier and updater
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
           REPLAY_PATH: ${{ inputs.replay }}
           DRY_RUN: ${{ inputs.dry_run }}
-          EVENT_NAME: ${{ github.event_name }}
-          HAS_APP_TOKEN: ${{ steps.app-token.outputs.token != '' }}
         run: |
           set -euo pipefail
           args=()
@@ -88,8 +76,6 @@ jobs:
             args+=(--replay "$REPLAY_PATH")
           fi
           if [[ "$DRY_RUN" == "true" ]]; then
-            args+=(--dry-run)
-          elif [[ "$EVENT_NAME" == "schedule" && "$HAS_APP_TOKEN" != "true" ]]; then
             args+=(--dry-run)
           fi
           python3 -I scripts/cef_bump.py "${args[@]}"

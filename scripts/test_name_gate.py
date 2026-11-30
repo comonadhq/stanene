@@ -148,6 +148,18 @@ class NameGateTests(unittest.TestCase):
             self.assertTrue(any("flow.yml" in e and "APP-1" in e for e in errs), errs)
             self.assertTrue(any("app.yml" in e and "APP-1" in e for e in errs), errs)
 
+    def test_workflow_security_rejects_repo_secret_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            wf = root / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "secret.yml").write_text(
+                "jobs:\n  x:\n    steps:\n      - run: echo hi\n        env:\n          KEY: ${{ secrets.MY_KEY }}\n",
+                encoding="utf-8",
+            )
+            errs = name_gate.check_workflows_security(root)
+            self.assertTrue(any("zero-secrets" in e for e in errs), errs)
+
     def test_scan_tree_catches_directory_symlink_leaks(self):
         manifest = _synthetic_manifest("forbidden")
         with tempfile.TemporaryDirectory() as tmp:
