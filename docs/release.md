@@ -160,18 +160,28 @@ where it leads can.
 To publish a release after `xtask publish`, with `R` for the releases folder:
 
 ```sh
-gh release create vX.Y.Z \
-  "$R/X.Y.Z/Stanene-Browser-X.Y.Z.dmg" \
-  "$R/updates/Stanene-Browser-X.Y.Z.zip" \
-  "$R/updates/appcast.xml" \
+assets=(
+  "$R/X.Y.Z/Stanene-Browser-X.Y.Z.dmg"
+  "$R/updates/Stanene-Browser-X.Y.Z.zip"
+)
+while IFS= read -r -d '' delta; do
+  assets+=("$delta")
+done < <(find "$R/updates" -maxdepth 1 -name "Stanene BrowserX.Y.Z-*.delta" -print0)
+
+# Create as a draft so every archive and delta uploads before appcast.xml goes live.
+gh release create vX.Y.Z "${assets[@]}" --draft \
   --title "Stanene X.Y.Z" \
   --notes "GPL-3.0 source archive: https://github.com/vahaah/stanene/archive/refs/tags/vX.Y.Z.tar.gz"
+gh release upload vX.Y.Z "$R/updates/appcast.xml"
+gh release edit vX.Y.Z --draft=false
 # Do not mark it a pre-release (no --prerelease): GitHub's releases/latest skips pre-releases.
 curl -sL "https://stanene.comonad.co.uk/updates/Stanene-Browser-X.Y.Z.zip" | shasum -a 256
 ```
 
-The delta rule worked for the first real delta, 0.1.1 from 0.1.0. Still check
-each new delta through the address before pushing its feed.
+Include every `.delta` archive that `xtask publish` lists for `X.Y.Z`; the `find`
+loop collects them in both `zsh` and `bash` even when the first release produces
+no deltas. Check each new delta URL through `https://stanene.comonad.co.uk/updates/`
+after publishing.
 
 ### The releases folder
 
