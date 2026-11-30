@@ -186,7 +186,11 @@ def classify(
                         "cef_crate": target,
                         "cef_version": target_cef,
                         "cef_short_commit": build.cef_short_commit if build else "",
-                        "chromium_version": build.chromium_version if build else pinned_chromium,
+                        "chromium_version": (
+                            build.chromium_version
+                            if build
+                            else (pinned_chromium if target_cef == pinned_cef else "")
+                        ),
                     },
                 )
             )
@@ -498,13 +502,14 @@ def fetch_latest_main_runs(root: pathlib.Path = ROOT) -> list[dict[str, Any]]:
     return runs
 
 
-def resolve_full_cef_commit(short_sha: str, fallback: str, commit_map: dict[str, str] | None = None) -> str:
+def resolve_full_cef_commit(short_sha: str, commit_map: dict[str, str] | None = None) -> str | None:
     if commit_map and short_sha in commit_map:
-        return commit_map[short_sha]
+        candidate = commit_map[short_sha]
+        return candidate if re.match(r"^[0-9a-f]{40}$", candidate) else None
     if re.match(r"^[0-9a-f]{40}$", short_sha):
         return short_sha
     if not short_sha:
-        return fallback
+        return None
     url = f"https://api.github.com/repos/chromiumembedded/cef/commits/{short_sha}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
     try:
@@ -515,7 +520,7 @@ def resolve_full_cef_commit(short_sha: str, fallback: str, commit_map: dict[str,
                 return sha
     except (OSError, ValueError) as exc:
         print(f"warning: could not resolve CEF commit {short_sha}: {exc}", file=sys.stderr)
-    return fallback
+    return None
 
 
 class DryRunForge:
@@ -727,12 +732,32 @@ def execute_actions(
             branch = f"bot/cef-major-{action.details['cef_major']}" if is_major else "bot/cef-patch"
             cef_crate = action.details["cef_crate"]
             cef_version = action.details["cef_version"]
-            chromium_version = action.details["chromium_version"] or pins["chromium_version"]
-            cef_commit = resolve_full_cef_commit(
-                action.details.get("cef_short_commit", ""),
-                pins["cef_commit"],
-                commit_map=commit_map,
-            )
+            if cef_version == pins["cef_version"]:
+                chromium_version = action.details.get("chromium_version") or pins["chromium_version"]
+                cef_commit = (
+                    resolve_full_cef_commit(action.details.get("cef_short_commit", ""), commit_map=commit_map)
+                    or pins["cef_commit"]
+                )
+            else:
+                chromium_version = action.details.get("chromium_version", "")
+                cef_commit = resolve_full_cef_commit(
+                    action.details.get("cef_short_commit", ""),
+                    commit_map=commit_map,
+                )
+                if (
+                    not chromium_version
+                    or len(chromium_version.split(".")) != 4
+                    or chromium_version.split(".")[0] != cef_version.split(".")[0]
+                    or not cef_commit
+                    or cef_commit == pins["cef_commit"]
+                ):
+                    print(
+                        f"cef-bump: deferring {branch}; incomplete CEF metadata for {cef_version} "
+                        f"(chromium={chromium_version!r}, commit={cef_commit!r})",
+                        file=sys.stderr,
+                    )
+                    results.append({"kind": action.kind, "branch": branch, "status": "deferred-metadata"})
+                    continue
 
             if not dry_run and is_major and commit_and_push and should_preserve_major_branch(
                 root, branch, cef_crate, base_ref=base_ref

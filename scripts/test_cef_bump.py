@@ -343,6 +343,35 @@ class CefBumpClassificationTests(unittest.TestCase):
                 "// human or cef-fix repair",
             )
 
+    def test_defers_pin_update_when_index_or_commit_resolution_fails(self):
+        now = datetime.datetime(2026, 12, 1, 0, 0, tzinfo=datetime.UTC)
+        actions_no_index = cef_bump.classify(
+            BASE_PINS,
+            index=None,
+            crate={"versions": [{"num": "158.1.0+158.0.8", "yanked": False}]},
+            chrome_stable=[],
+            chrome_extended=[],
+            now=now,
+        )
+        forge = cef_bump.DryRunForge()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            original = json.dumps(BASE_PINS, indent=2) + "\n"
+            (root / "pins.json").write_text(original, encoding="utf-8")
+            with mock.patch.object(cef_bump, "resolve_full_cef_commit", return_value=None):
+                res = cef_bump.execute_actions(
+                    root,
+                    BASE_PINS,
+                    actions_no_index,
+                    forge,
+                    dry_run=False,
+                    commit_and_push=False,
+                    run_cargo_update=False,
+                )
+            self.assertEqual(res, [{"kind": "crate-patch", "branch": "bot/cef-patch", "status": "deferred-metadata"}])
+            self.assertEqual(len(forge.prs), 0)
+            self.assertEqual((root / "pins.json").read_text(encoding="utf-8"), original)
+
 
 if __name__ == "__main__":
     unittest.main()

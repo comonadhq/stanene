@@ -1,11 +1,14 @@
 {
   "now": "2026-12-01T12:00:00Z",
+  "commit_map": {
+    "1112223": "1112223000000000000000000000000000000000"
+  },
   "index": {
     "macosarm64": {
       "versions": [
         {
           "channel": "stable",
-          "cef_version": "158.0.8+g23f1736+chromium-158.0.8127.95",
+          "cef_version": "158.0.8+g1112223+chromium-158.0.8127.95",
           "chromium_version": "158.0.8127.95",
           "files": [{"last_modified": "2026-11-30T05:30:00Z"}]
         }
