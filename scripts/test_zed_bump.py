@@ -151,6 +151,37 @@ class ZedBumpTests(unittest.TestCase):
         wf = (zed_bump.ROOT / ".github/workflows/zed-bump.yml").read_text(encoding="utf-8")
         self.assertIn("dtolnay/rust-toolchain", wf)
 
+    def test_reloads_pins_after_fetching_refreshed_origin_main(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            root, zed, clean_sha, _ = self._make_fixture(t)
+            base_pins = json.loads((root / "pins.json").read_text(encoding="utf-8"))
+            base_pins["cef_version"] = "158.0.6"
+            (root / "pins.json").write_text(json.dumps(base_pins, indent=2) + "\n", encoding="utf-8")
+
+            bare = t / "origin.git"
+            _git(t, "init", "-q", "--bare", str(bare))
+            _git(root, "init", "-q", "-b", "main")
+            _git(root, "remote", "add", "origin", str(bare))
+            _git(root, "add", ".")
+            _git(root, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init")
+            _git(root, "push", "-q", "-u", "origin", "main")
+
+            other = t / "other"
+            _git(t, "clone", "-q", str(bare), str(other))
+            newer_pins = {**base_pins, "cef_version": "158.0.8"}
+            (other / "pins.json").write_text(json.dumps(newer_pins, indent=2) + "\n", encoding="utf-8")
+            _git(other, "add", "pins.json")
+            _git(other, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "concurrent cef bump")
+            _git(other, "push", "-q", "origin", "main")
+
+            forge = cef_bump.DryRunForge()
+            res = zed_bump.run_zed_bump(root, str(zed), clean_sha, forge, commit_and_push=True)
+            self.assertEqual(res.status, "pr-opened")
+            pushed = json.loads(_git(bare, "show", f"refs/heads/{zed_bump.BRANCH}:pins.json"))
+            self.assertEqual(pushed["cef_version"], "158.0.8")
+            self.assertEqual(pushed["zed_rev"], clean_sha)
+
 
 if __name__ == "__main__":
     unittest.main()

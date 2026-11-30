@@ -146,6 +146,10 @@ def run_zed_bump(
         import cef_bump
 
         cef_bump.git_checkout_branch(root, BRANCH, base_ref=base_ref)
+        pins = json.loads(pins_path.read_text(encoding="utf-8"))
+        current = pins["zed_rev"]
+        if current == target_rev:
+            return ZedBumpResult(status="up-to-date", target_rev=target_rev)
         pins["zed_rev"] = target_rev
         pins_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
         files_to_commit = ["pins.json"]
