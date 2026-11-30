@@ -14,7 +14,7 @@
     "og": "bash og/render.sh"
   },
   "dependencies": {
-    "astro": "^5.17.1"
+    "astro": "^7.4.7"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.6",
