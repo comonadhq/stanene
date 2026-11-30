@@ -1,5 +1,13 @@
 //! Reading what the Chrome Web Store sends: CRX3 packages, and the zip inside.
 
+use std::{
+    collections::HashSet,
+    fs::{self, DirBuilder, OpenOptions},
+    io::{Read as _, Write as _},
+    path::Path,
+};
+
+use flate2::{read::DeflateDecoder, Crc};
 use ring::signature::{UnparsedPublicKey, RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY};
 use sha2::{Digest as _, Sha256};
 
@@ -179,63 +187,273 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes))
 }
 
-/// Reads a zip's table of contents and refuses it if unpacking could leave
-/// the folder or fill the disk: names that climb out, symbolic links, and more
-/// than any extension needs. `unzip` has its own defences, but this holds
-/// whichever version of it the Mac has.
-pub(super) fn check_zip(zip: &[u8]) -> Result<(), String> {
+struct ZipEntry<'a> {
+    raw_name: &'a [u8],
+    clean_path: String,
+    is_dir: bool,
+    method: u16,
+    crc32: u32,
+    compressed_size: usize,
+    uncompressed_size: u64,
+    local_offset: usize,
+}
+
+fn has_zip64_extra(extra: &[u8]) -> bool {
+    let mut at = 0;
+    while at + 4 <= extra.len() {
+        let header_id = u16::from_le_bytes([extra[at], extra[at + 1]]);
+        let size = usize::from(u16::from_le_bytes([extra[at + 2], extra[at + 3]]));
+        if header_id == 0x0001 {
+            return true;
+        }
+        let Some(next) = at.checked_add(4).and_then(|v| v.checked_add(size)) else {
+            return true;
+        };
+        at = next;
+    }
+    false
+}
+
+fn parse_zip_entries<'a>(zip: &'a [u8], max_unpacked: u64) -> Result<Vec<ZipEntry<'a>>, String> {
     const END_SIGNATURE: &[u8] = b"PK\x05\x06";
     const ENTRY_SIGNATURE: u32 = 0x0201_4b50;
     const END_SIZE: usize = 22;
     const ENTRY_SIZE: usize = 46;
     const FILE_KIND: u32 = 0o170000;
+    const REGULAR_FILE: u32 = 0o100000;
+    const DIRECTORY: u32 = 0o040000;
     const SYMBOLIC_LINK: u32 = 0o120000;
     let bad = || "the package could not be unpacked".to_string();
 
+    if zip.len() < END_SIZE {
+        return Err(bad());
+    }
     let search_from = zip.len().saturating_sub(END_SIZE + usize::from(u16::MAX));
-    let end = zip[search_from..]
-        .windows(END_SIGNATURE.len())
-        .rposition(|window| window == END_SIGNATURE)
-        .map(|at| at + search_from)
-        .ok_or_else(bad)?;
+    let mut end = None;
+    for pos in (search_from..=zip.len() - END_SIZE).rev() {
+        if &zip[pos..pos + 4] == END_SIGNATURE {
+            let comment_len = u16_at(zip, pos + 20).ok_or_else(bad)?;
+            if pos + END_SIZE + comment_len == zip.len() {
+                end = Some(pos);
+                break;
+            }
+        }
+    }
+    let end = end.ok_or_else(bad)?;
+    let disk_number = u16_at(zip, end + 4).ok_or_else(bad)?;
+    let cd_disk = u16_at(zip, end + 6).ok_or_else(bad)?;
+    let disk_count = u16_at(zip, end + 8).ok_or_else(bad)?;
     let count = u16_at(zip, end + 10).ok_or_else(bad)?;
-    let mut at = u32_at(zip, end + 16).ok_or_else(bad)? as usize;
-    // Past what a plain zip can say, which no extension package needs.
-    if count == usize::from(u16::MAX) || at == u32::MAX as usize {
+    let cd_size = u32_at(zip, end + 12).ok_or_else(bad)?;
+    let cd_offset = u32_at(zip, end + 16).ok_or_else(bad)?;
+    if disk_number != 0 || cd_disk != 0 || disk_count != count {
+        return Err(bad());
+    }
+    if count == usize::from(u16::MAX) || cd_size == u32::MAX || cd_offset == u32::MAX {
+        return Err("the package is too large".into());
+    }
+    let cd_start = cd_offset as usize;
+    let cd_end = cd_start.checked_add(cd_size as usize).ok_or_else(bad)?;
+    if cd_end != end {
+        return Err(bad());
+    }
+    if count > MAX_FILES {
         return Err("the package is too large".into());
     }
 
+    let mut entries = Vec::with_capacity(count);
+    let mut seen = HashSet::with_capacity(count);
     let mut total: u64 = 0;
+    let mut at = cd_start;
     for _ in 0..count {
         if u32_at(zip, at) != Some(ENTRY_SIGNATURE) {
             return Err(bad());
         }
+        let flags = u16_at(zip, at + 8).ok_or_else(bad)?;
+        if flags & 1 != 0 {
+            return Err("the package is encrypted".into());
+        }
+        let method = u16_at(zip, at + 10).ok_or_else(bad)? as u16;
+        if method != 0 && method != 8 {
+            return Err("the package uses an unsupported compression method".into());
+        }
+        let crc32 = u32_at(zip, at + 16).ok_or_else(bad)?;
+        let compressed = u32_at(zip, at + 20).ok_or_else(bad)?;
         let size = u32_at(zip, at + 24).ok_or_else(bad)?;
         let name_length = u16_at(zip, at + 28).ok_or_else(bad)?;
         let extra_length = u16_at(zip, at + 30).ok_or_else(bad)?;
         let comment_length = u16_at(zip, at + 32).ok_or_else(bad)?;
         let attributes = u32_at(zip, at + 38).ok_or_else(bad)?;
-        let name_at = at + ENTRY_SIZE;
-        let name = zip.get(name_at..name_at + name_length).ok_or_else(bad)?;
-        let name = std::str::from_utf8(name).map_err(|_| bad())?;
-        if clean_path(name.trim_end_matches('/')).is_none() {
-            return Err(format!("the package has an unsafe file name ({name})"));
+        let local_offset = u32_at(zip, at + 42).ok_or_else(bad)?;
+        if compressed == u32::MAX || size == u32::MAX || local_offset == u32::MAX {
+            return Err("the package is too large".into());
         }
-        if (attributes >> 16) & FILE_KIND == SYMBOLIC_LINK {
+        let name_at = at + ENTRY_SIZE;
+        let extra_at = name_at.checked_add(name_length).ok_or_else(bad)?;
+        let comment_at = extra_at.checked_add(extra_length).ok_or_else(bad)?;
+        let next_at = comment_at.checked_add(comment_length).ok_or_else(bad)?;
+        if next_at > cd_end {
+            return Err(bad());
+        }
+        let raw_name = zip.get(name_at..extra_at).ok_or_else(bad)?;
+        let extra = zip.get(extra_at..comment_at).ok_or_else(bad)?;
+        if has_zip64_extra(extra) {
+            return Err("the package is too large".into());
+        }
+        let name = std::str::from_utf8(raw_name).map_err(|_| bad())?;
+        let trimmed = name.trim_end_matches('/');
+        let Some(clean) = clean_path(trimmed) else {
+            return Err(format!("the package has an unsafe file name ({name})"));
+        };
+        let kind = (attributes >> 16) & FILE_KIND;
+        if kind == SYMBOLIC_LINK {
             return Err("it contains a symbolic link".into());
         }
-        total += u64::from(size);
-        at = name_at + name_length + extra_length + comment_length;
+        if kind != 0 && kind != REGULAR_FILE && kind != DIRECTORY {
+            return Err("it contains an unsupported file type".into());
+        }
+        let is_dir = name.ends_with('/') || kind == DIRECTORY;
+        if !is_dir && !seen.insert(clean.to_ascii_lowercase()) {
+            return Err(format!("the package has a duplicate file name ({name})"));
+        }
+        total = total.saturating_add(u64::from(size));
+        if total > max_unpacked {
+            return Err("the package is too large".into());
+        }
+        entries.push(ZipEntry {
+            raw_name,
+            clean_path: clean,
+            is_dir,
+            method,
+            crc32,
+            compressed_size: compressed as usize,
+            uncompressed_size: u64::from(size),
+            local_offset: local_offset as usize,
+        });
+        at = next_at;
     }
-    if total > MAX_UNPACKED || count > MAX_FILES {
-        return Err("the package is too large".into());
+    if at != cd_end {
+        return Err(bad());
+    }
+    Ok(entries)
+}
+
+#[cfg(test)]
+pub(super) fn check_zip(zip: &[u8]) -> Result<(), String> {
+    parse_zip_entries(zip, MAX_UNPACKED).map(|_| ())
+}
+
+fn create_dir_private(path: &Path) -> Result<(), String> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(path).map_err(|error| error.to_string())
+}
+
+fn create_file_private(path: &Path) -> Result<fs::File, String> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    opts.open(path).map_err(|error| error.to_string())
+}
+
+pub(super) fn extract_zip(zip: &[u8], into: &Path) -> Result<(), String> {
+    extract_zip_with_limit(zip, into, MAX_UNPACKED)
+}
+
+fn extract_zip_with_limit(zip: &[u8], into: &Path, max_unpacked: u64) -> Result<(), String> {
+    const LOCAL_SIGNATURE: u32 = 0x0403_4b50;
+    const LOCAL_SIZE: usize = 30;
+    let bad = || "the package could not be unpacked".to_string();
+
+    let entries = parse_zip_entries(zip, max_unpacked)?;
+    create_dir_private(into)?;
+    let mut remaining = max_unpacked;
+    let mut buf = [0u8; 32 * 1024];
+
+    for entry in entries {
+        let dest = into.join(&entry.clean_path);
+        if entry.is_dir {
+            create_dir_private(&dest)?;
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            create_dir_private(parent)?;
+        }
+        let local = entry.local_offset;
+        if u32_at(zip, local) != Some(LOCAL_SIGNATURE) {
+            return Err(bad());
+        }
+        let local_name_len = u16_at(zip, local + 26).ok_or_else(bad)?;
+        let local_extra_len = u16_at(zip, local + 28).ok_or_else(bad)?;
+        let local_name_at = local + LOCAL_SIZE;
+        let local_name = zip
+            .get(local_name_at..local_name_at.checked_add(local_name_len).ok_or_else(bad)?)
+            .ok_or_else(bad)?;
+        if local_name != entry.raw_name {
+            return Err(bad());
+        }
+        let data_start = local_name_at
+            .checked_add(local_name_len)
+            .and_then(|v| v.checked_add(local_extra_len))
+            .ok_or_else(bad)?;
+        let data_end = data_start
+            .checked_add(entry.compressed_size)
+            .ok_or_else(bad)?;
+        let compressed = zip.get(data_start..data_end).ok_or_else(bad)?;
+
+        let mut file = create_file_private(&dest)?;
+        let mut crc = Crc::new();
+        let mut written: u64 = 0;
+
+        match entry.method {
+            0 => {
+                let len = compressed.len() as u64;
+                if len != entry.uncompressed_size || len > remaining {
+                    return Err("the package is too large".into());
+                }
+                file.write_all(compressed)
+                    .map_err(|error| error.to_string())?;
+                crc.update(compressed);
+                written = len;
+            }
+            8 => {
+                let mut decoder = DeflateDecoder::new(compressed);
+                let cap = entry.uncompressed_size.min(remaining);
+                loop {
+                    let read = decoder.read(&mut buf).map_err(|_| bad())?;
+                    if read == 0 {
+                        break;
+                    }
+                    written = written.saturating_add(read as u64);
+                    if written > cap {
+                        return Err("the package is too large".into());
+                    }
+                    file.write_all(&buf[..read])
+                        .map_err(|error| error.to_string())?;
+                    crc.update(&buf[..read]);
+                }
+            }
+            _ => return Err("the package uses an unsupported compression method".into()),
+        }
+        if written != entry.uncompressed_size || crc.sum() != entry.crc32 {
+            return Err(bad());
+        }
+        remaining = remaining.saturating_sub(written);
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
     use std::process::{Command, Stdio};
 
     use super::*;
@@ -506,5 +724,135 @@ mod tests {
         let mut cut = zip(&[("manifest.json", 1, 0)]);
         cut.drain(..10);
         assert!(check_zip(&cut).is_err());
+    }
+
+    type RealZipEntry<'a> = (&'a str, &'a [u8], u16, u32, Option<u32>);
+
+    fn real_zip(entries: &[RealZipEntry<'_>]) -> Vec<u8> {
+        use flate2::{write::DeflateEncoder, Compression};
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, data, method, attributes, declared_size) in entries {
+            let offset = out.len() as u32;
+            let mut crc = Crc::new();
+            crc.update(data);
+            let sum = crc.sum();
+            let payload = if method == 8 {
+                let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+                enc.write_all(data).unwrap();
+                enc.finish().unwrap()
+            } else {
+                data.to_vec()
+            };
+            let uncompressed = declared_size.unwrap_or(data.len() as u32);
+            out.extend(0x0403_4b50u32.to_le_bytes());
+            out.extend(20u16.to_le_bytes());
+            out.extend(0u16.to_le_bytes());
+            out.extend(method.to_le_bytes());
+            out.extend([0u8; 4]);
+            out.extend(sum.to_le_bytes());
+            out.extend((payload.len() as u32).to_le_bytes());
+            out.extend(uncompressed.to_le_bytes());
+            out.extend((name.len() as u16).to_le_bytes());
+            out.extend(0u16.to_le_bytes());
+            out.extend(name.as_bytes());
+            out.extend(&payload);
+
+            cd.extend(0x0201_4b50u32.to_le_bytes());
+            cd.extend([0u8; 6]);
+            cd.extend(method.to_le_bytes());
+            cd.extend([0u8; 4]);
+            cd.extend(sum.to_le_bytes());
+            cd.extend((payload.len() as u32).to_le_bytes());
+            cd.extend(uncompressed.to_le_bytes());
+            cd.extend((name.len() as u16).to_le_bytes());
+            cd.extend([0u8; 8]);
+            cd.extend(attributes.to_le_bytes());
+            cd.extend(offset.to_le_bytes());
+            cd.extend(name.as_bytes());
+        }
+        let cd_offset = out.len() as u32;
+        out.extend(&cd);
+        out.extend(b"PK\x05\x06");
+        out.extend([0u8; 4]);
+        out.extend((entries.len() as u16).to_le_bytes());
+        out.extend((entries.len() as u16).to_le_bytes());
+        out.extend((cd.len() as u32).to_le_bytes());
+        out.extend(cd_offset.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn decoy_eocd_in_comment_is_rejected() {
+        let link = 0o120777u32 << 16;
+        let mut evil = zip(&[("evil", 4, link)]);
+        let decoy = zip(&[("manifest.json", 2, 0o100644u32 << 16)]);
+        let eocd_at = evil.len() - 22;
+        evil[eocd_at + 20..eocd_at + 22].copy_from_slice(&(decoy.len() as u16).to_le_bytes());
+        evil.extend_from_slice(&decoy);
+        assert!(check_zip(&evil).is_err());
+    }
+
+    #[test]
+    fn extract_zip_unpacks_store_and_deflate_with_private_modes() {
+        let dir = std::env::temp_dir().join(format!("stanene-zip-ok-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        let archive = real_zip(&[
+            (
+                "manifest.json",
+                br#"{"manifest_version":3}"#,
+                0,
+                0o100644 << 16,
+                None,
+            ),
+            ("js/", b"", 0, 0o040755 << 16, None),
+            (
+                "js/bg.js",
+                b"console.log('stanene');",
+                8,
+                0o100400 << 16,
+                None,
+            ),
+        ]);
+        extract_zip(&archive, &dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("manifest.json")).unwrap(),
+            r#"{"manifest_version":3}"#
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("js/bg.js")).unwrap(),
+            "console.log('stanene');"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(dir.join("js/bg.js"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn extract_zip_rejects_lying_deflate_size_and_duplicates() {
+        let dir = std::env::temp_dir().join(format!("stanene-zip-bomb-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        let payload = vec![b'A'; 4096];
+        let bomb = real_zip(&[("big.js", &payload, 8, 0o100644 << 16, Some(10))]);
+        let err = extract_zip_with_limit(&bomb, &dir, 1024).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+        fs::remove_dir_all(&dir).ok();
+
+        let dup = real_zip(&[
+            ("Manifest.json", b"{}", 0, 0, None),
+            ("manifest.json", b"{}", 0, 0, None),
+        ]);
+        let err = extract_zip(&dup, &dir).unwrap_err();
+        assert!(err.contains("duplicate"), "{err}");
+        fs::remove_dir_all(&dir).ok();
     }
 }

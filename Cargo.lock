@@ -5303,6 +5303,7 @@ dependencies = [
  "cef",
  "core-foundation 0.10.0",
  "env_logger",
+ "flate2",
  "futures",
  "gpui",
  "gpui-cef",

@@ -21,7 +21,6 @@ use std::{
     fs,
     io::Read as _,
     path::{Path, PathBuf},
-    process::Command,
     sync::OnceLock,
 };
 
@@ -30,7 +29,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
 use access::Access;
-use crx::{check_zip, id_of_key, open_crx};
+use crx::{extract_zip, id_of_key, open_crx};
 use updates::compare;
 
 /// Where the bridge goes in an extension. Chromium reserves names starting
@@ -1459,44 +1458,16 @@ pub fn stage_from_store(id: &str) -> Result<Staged, String> {
         .read_to_end(&mut crx)
         .map_err(|error| format!("the download failed ({error})"))?;
     let (key, zip) = open_crx(&crx, id)?;
-    check_zip(zip)?;
 
     let root = root().ok_or("no home folder")?;
     let unpacked = root.join(format!("staging-download-{id}"));
     fs::remove_dir_all(&unpacked).ok();
-    fs::create_dir_all(&unpacked).map_err(|error| error.to_string())?;
-    let archive = root.join(format!("staging-{id}.zip"));
-    let staged = fs::write(&archive, zip)
-        .map_err(|error| error.to_string())
-        .and_then(|()| unzip(&archive, &unpacked))
-        .and_then(|()| {
-            let key = base64::engine::general_purpose::STANDARD.encode(key);
-            stage(&unpacked, Some(&key))
-        });
-    fs::remove_file(&archive).ok();
+    let staged = extract_zip(zip, &unpacked).and_then(|()| {
+        let key = base64::engine::general_purpose::STANDARD.encode(key);
+        stage(&unpacked, Some(&key))
+    });
     fs::remove_dir_all(&unpacked).ok();
     staged
-}
-
-fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
-    let output = Command::new("/usr/bin/unzip")
-        .args(["-q", "-o"])
-        .arg(archive)
-        .arg("-d")
-        .arg(into)
-        .output()
-        .map_err(|error| error.to_string())?;
-    // 1 means it worked, with warnings, which Web Store packages often raise.
-    if output.status.code().is_none_or(|code| code > 1) {
-        return Err("the package could not be unpacked".into());
-    }
-    // Some packages come with files nobody may read.
-    Command::new("/bin/chmod")
-        .args(["-R", "u+rwX"])
-        .arg(into)
-        .status()
-        .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 /// The folders of the extensions pinned beside the address, in order.
