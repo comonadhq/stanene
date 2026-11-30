@@ -246,6 +246,26 @@ class CefBumpClassificationTests(unittest.TestCase):
         fixture = cef_bump.ROOT / "scripts/testdata/cef_bump_replay_sample.json"
         self.assertEqual(cef_bump.main(["--replay", str(fixture), "--dry-run"]), 0)
 
+    def test_update_cef_lockfile_invokes_precise_once_per_command(self):
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_run):
+            cef_bump.update_cef_lockfile(pathlib.Path("/tmp"), "158.1.0+158.0.8")
+
+        self.assertEqual(
+            calls,
+            [
+                ["cargo", "update", "-p", "cef", "--precise", "158.1.0+158.0.8"],
+                ["cargo", "update", "-p", "cef-dll-sys", "--precise", "158.1.0+158.0.8"],
+            ],
+        )
+        for cmd in calls:
+            self.assertEqual(cmd.count("--precise"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

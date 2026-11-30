@@ -669,6 +669,15 @@ class GhForge:
         )
 
 
+def update_cef_lockfile(root: pathlib.Path, cef_crate: str) -> None:
+    for package in ("cef", "cef-dll-sys"):
+        subprocess.run(
+            ["cargo", "update", "-p", package, "--precise", cef_crate],
+            cwd=root,
+            check=True,
+        )
+
+
 def execute_actions(
     root: pathlib.Path,
     pins: dict[str, str],
@@ -713,22 +722,7 @@ def execute_actions(
                 if is_major:
                     changed_files.append("Cargo.toml")
                 if run_cargo_update:
-                    subprocess.run(
-                        [
-                            "cargo",
-                            "update",
-                            "-p",
-                            "cef",
-                            "--precise",
-                            cef_crate,
-                            "-p",
-                            "cef-dll-sys",
-                            "--precise",
-                            cef_crate,
-                        ],
-                        cwd=root,
-                        check=True,
-                    )
+                    update_cef_lockfile(root, cef_crate)
                     changed_files.append("Cargo.lock")
                 if commit_and_push:
                     git_commit_and_push(root, branch, changed_files, action.title)
