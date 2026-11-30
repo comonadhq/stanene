@@ -12,10 +12,10 @@ use std::{
 
 use anyhow::Context;
 
-use crate::{notarize, APP_NAME, VERSION};
+use crate::{notarize, APP_NAME};
 
 pub fn dmg_name() -> String {
-    format!("{}-{VERSION}.dmg", APP_NAME.replace(' ', "-"))
+    format!("{}.dmg", notarize::archive_stem())
 }
 
 /// What goes into the image: a copy of the app under its own name, and the
@@ -134,7 +134,7 @@ mod tests {
                 "/o/X.dmg",
             ]
         );
-        assert!(dmg_name().ends_with(&format!("{VERSION}.dmg")));
+        assert!(dmg_name().ends_with(&format!("{}.dmg", crate::VERSION)));
     }
 
     #[test]

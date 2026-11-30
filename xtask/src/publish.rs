@@ -261,7 +261,7 @@ fn provenance(root: &Path, app: &Path, zed_revision: String) -> anyhow::Result<P
 /// The release notes `generate_appcast` embeds in this version's item: a
 /// Markdown file named like the zip, beside it.
 fn release_notes_name() -> String {
-    format!("{APP_NAME} {VERSION}.md")
+    format!("{}.md", notarize::archive_stem())
 }
 
 fn step(number: u8, what: &str) {
@@ -527,5 +527,13 @@ mod tests {
             pinned_zed_revision(&fs::read_to_string(root.join("pins.json")).unwrap()).as_deref()
         );
         assert!(!gpui_patches(&root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn release_notes_and_archives_share_one_stem() {
+        let stem = notarize::archive_stem();
+        assert_eq!(notarize::zip_name(), format!("{stem}.zip"));
+        assert_eq!(dmg::dmg_name(), format!("{stem}.dmg"));
+        assert_eq!(release_notes_name(), format!("{stem}.md"));
     }
 }

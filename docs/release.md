@@ -132,8 +132,8 @@ every copy of the app refuses the feed, for 20 days by default. To change it, ru
 
 ### Release notes
 
-Write them in Markdown as `Stanene Browser X.Y.Z.md` in the releases folder's
-`updates/`, next to where the zip goes, before `xtask publish`. Step 1 says
+Write them in Markdown as `Stanene-Browser-X.Y.Z.md` in the releases folder's
+`updates/`, next to `Stanene-Browser-X.Y.Z.zip`, before `xtask publish`. Step 1 says
 whether it found them. `generate_appcast` embeds them in the version's item,
 because publish passes `--embed-release-notes` (Sparkle 2.10.1's
 `generate_appcast --help`: release note files for new items are embedded, and
@@ -146,35 +146,28 @@ before its archives offers users an update that fails.
 
 ### Where the files are served from
 
-`stanene.comonad.co.uk` is a Vercel project, `stanene-updates`, that holds
-nothing but redirects to the public repository `vahaah/stanene-releases`
-(checked out at `~/Developer/stanene-releases`, where `vercel.json` has them).
-The address in the app never changes; where it leads can.
+`stanene.comonad.co.uk` is served by Cloudflare Pages from `website/`, with
+`website/public/_redirects` routing downloads and Sparkle updates to public
+GitHub Releases on `vahaah/stanene`. The address in the app never changes;
+where it leads can.
 
 | Address | Leads to |
 |---|---|
-| `/download` | `Stanene.Browser.dmg` of the latest GitHub release |
-| `/Stanene Browser X.Y.Z.zip` and `.dmg` | The same file in the release tagged `vX.Y.Z` |
-| `/Stanene BrowserX.Y.Z-A.B.C.delta` | That delta, in the release tagged `vX.Y.Z` |
-| `/appcast.xml` | `appcast.xml` on the repository's `main` branch |
+| `/download` | Latest GitHub release on `vahaah/stanene` |
+| `/updates/appcast.xml` | `appcast.xml` in the latest GitHub release |
+| `/updates/:file` | `Stanene-Browser-X.Y.Z.zip` and delta archives in the latest GitHub release |
 
-GitHub writes a space in a file's name as a dot, which is why the files are
-uploaded as `Stanene.Browser.X.Y.Z.zip`. To put a release up, after `xtask
-publish`, with `R` for the releases folder:
+To publish a release after `xtask publish`, with `R` for the releases folder:
 
 ```sh
-cd ~/Developer/stanene-releases
-cp "$R/X.Y.Z/Stanene Browser X.Y.Z.dmg" /tmp/Stanene.Browser.X.Y.Z.dmg
-cp "$R/X.Y.Z/Stanene Browser X.Y.Z.dmg" /tmp/Stanene.Browser.dmg
-cp "$R/updates/Stanene Browser X.Y.Z.zip" /tmp/Stanene.Browser.X.Y.Z.zip
-# and each new delta in $R/updates, its space written as a dot too
-gh release create vX.Y.Z /tmp/Stanene.Browser.X.Y.Z.dmg /tmp/Stanene.Browser.dmg \
-  /tmp/Stanene.Browser.X.Y.Z.zip --title "Stanene X.Y.Z" --notes "..."
-# Do not mark it a pre-release (no --prerelease, and leave the box unticked):
-# GitHub's releases/latest skips pre-releases, and /download leads there.
-# Check an archive through the address before the feed says it is there:
-curl -sL "https://stanene.comonad.co.uk/Stanene%20Browser%20X.Y.Z.zip" | shasum -a 256
-cp "$R/updates/appcast.xml" . && git commit -am "Stanene X.Y.Z" && git push
+gh release create vX.Y.Z \
+  "$R/X.Y.Z/Stanene-Browser-X.Y.Z.dmg" \
+  "$R/updates/Stanene-Browser-X.Y.Z.zip" \
+  "$R/updates/appcast.xml" \
+  --title "Stanene X.Y.Z" \
+  --notes "GPL-3.0 source archive: https://github.com/vahaah/stanene/archive/refs/tags/vX.Y.Z.tar.gz"
+# Do not mark it a pre-release (no --prerelease): GitHub's releases/latest skips pre-releases.
+curl -sL "https://stanene.comonad.co.uk/updates/Stanene-Browser-X.Y.Z.zip" | shasum -a 256
 ```
 
 The delta rule worked for the first real delta, 0.1.1 from 0.1.0. Still check
