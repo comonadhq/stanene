@@ -113,23 +113,8 @@ Lane. fork
 
 ### S3 A tagged version ships as a signed, notarized build with a signed feed
 
-State. now
+State. done
 Lane. fork
-Depends on. S2
-Exit.
-- Given the security review of the DevTools pipe, extension bridge, and agent tools, all 7 findings pass unit tests and gates. [criterion:SEC-1]
-- Given `website/public/_headers` and `website/public/_redirects`, Cloudflare Pages serves CSP/HSTS headers and routes `/download` and `/updates/*` to GitHub Releases. [criterion:FEED-1]
-- Given `xtask/updates.json` with the Sparkle public key and team `2NXKTJVY86`, `xtask publish` signs, notarizes, staples, and records the GPL-3.0 source link. [criterion:RELEASE-1]
-- Given the signed app bundle, a walk as a new user passes onboarding, browsing, and clean exit with zero Gatekeeper warnings. [criterion:WALK-1]
-Proof. `cargo test --workspace --locked && cargo run -p xtask --locked -- publish --offline`
-Baseline. S2 ships unsigned dev builds with updates disabled (`xtask/updates.json` empty) and 7 open security review findings.
-
-| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
-|---|---|---|---|---|---|---|---|---|
-| 1 | Harden signed-build home resolution, extension install records, and Keychain HMAC checks | W1 | a | app/src/brand.rs, app/src/keychain.rs, app/src/prefs.rs, app/src/extensions.rs, app/src/settings.rs, app/src/agent/access.rs | D25 | Signed builds ignore `HOME`, refuse unrecorded extensions, and fail closed on tampered files [criterion:SEC-1] | `cargo test -p stanene-browser --locked -- brand:: keychain::` | report |
-| 2 | Add Cloudflare Pages headers/redirects, GPL source link in `release.json`, transient HTTP retry in `check_cef_patches.py`, and Sparkle public key in `xtask/updates.json` | W1 | b | website/public/_headers, website/public/_redirects, website/src/pages/index.astro, xtask/, scripts/check_cef_patches.py | D6, D9, D10 | Website builds, `xtask` tests pass, and `gitleaks` reports 0 leaks [criterion:FEED-1] | `npm --prefix website run build && cargo test -p xtask --locked` | report |
-| 3 | Harden extension shim injection, CEF navigation checks, in-process CRX extraction, profile isolation, agent cancellation, and activeTab checks | W2 | a | app/src/extensions.rs, app/src/extensions/crx.rs, crates/gpui-cef/, app/src/browser/, app/src/agent/ | D8 | All remaining 6 security review findings pass unit tests with 0 `cargo-deny` findings [criterion:SEC-1] | `cargo test --workspace --locked` | report |
-| 4 | Run signed Developer ID build, Apple notarization, Sparkle appcast generation, and first-user walk | W3 | integrator | docs/plans/fork-bootstrap.md | D22, D25 | Signed, notarized DMG and signed `appcast.xml` verify with `spctl` and pass new-user walk [criterion:RELEASE-1] [criterion:WALK-1] | `spctl --assess --type execute --verbose=2` | approve one-way |
 
 ### S4 Each CEF version gets a codec build on a self-hosted builder
 
@@ -139,9 +124,21 @@ Fog. It needs a builder Mac with 32 GB RAM, a 500 GB SSD, macOS 26.6 and Xcode 2
 
 ### S5 Launch and memory budgets gate each engine bump
 
-State. later
+State. now
+Lane. fork
 Depends on. S2
-Fog. Nobody measured the noise of `scripts/bench.py` on hosted macOS runners.
+Exit.
+- Given an ad-hoc release bundle, `scripts/bench_budget.py measure` runs offline with at least 5 launches, 5 weighings, 0 errors, and page-ready proof. [criterion:BENCH-1]
+- Given hosted `macos-26` CI runs, `docs/benchmarks/budgets.json` enforces data-backed limits, and `docs/benchmarks/baseline.md` records median, range, variance, and process roles. [criterion:BENCH-2]
+- Given changes to engine pins, `Cargo.lock`, `patches/`, `xtask/`, `scripts/bench_budget.py`, or `docs/benchmarks/budgets.json`, CI runs the benchmark gate inside `Check`. [criterion:BENCH-3]
+Proof. `python3 -I -m unittest discover -s scripts -p 'test_*.py' && python3 -I scripts/bench_budget.py check --results smoke-out/bench.json --budgets docs/benchmarks/budgets.json`
+Baseline. S2 runs `scripts/smoke_test.py` on release bundles with no automated launch or memory measurement and no CI budget gate.
+
+| # | Step | Wave | Lane | Files | Covers | Exit | Proof | Checkpoint |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Add offline deterministic benchmark runner, budget evaluator, and unit tests | W1 | a | scripts/bench_budget.py, scripts/test_bench_budget.py | D10, D12 | Runner measures launch window, first-page ready, 1-tab memory, and 10-tab memory with zero network dependencies and 0 errors [criterion:BENCH-1] | `python3 -I -m unittest discover -s scripts -p 'test_bench_budget.py'` | report |
+| 2 | Wire release-bundle benchmark and budget check into CI and path classifier | W1 | b | .github/workflows/ci.yml, scripts/ci_changes.py, scripts/test_ci_changes.py, docs/benchmarks/budgets.json | D10, D12 | Engine bump and budget paths trigger release benchmark and budget check in CI with `actionlint`, `zizmor`, and `ruff` clean [criterion:BENCH-3] | `python3 -I -m unittest discover -s scripts -p 'test_ci_changes.py'` | report |
+| 3 | Calibrate budgets from hosted `macos-26` CI measurements, enforce thresholds, and record baseline report | W2 | integrator | docs/benchmarks/budgets.json, docs/benchmarks/baseline.md, docs/plans/fork-bootstrap.md | D10 | `mode: "enforce"` passes on hosted `macos-26` CI and `baseline.md` documents median, range, variance, and process roles [criterion:BENCH-2] | `python3 -I scripts/bench_budget.py check --results smoke-out/bench.json --budgets docs/benchmarks/budgets.json` | report |
 
 ### S6 The fork has crash reports, a Safe Browsing decision, a support mailbox and a known-limits page
 

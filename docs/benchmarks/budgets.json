@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "mode": "report",
+  "runner": "macos-26",
+  "min_launches": 5,
+  "min_weighings": 5,
+  "limits": {}
+}

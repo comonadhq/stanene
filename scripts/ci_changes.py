@@ -16,7 +16,13 @@ INERT_FILES = {"README.md", "AGENTS.md", "CLAUDE.md", ".gitignore"}
 MACOS_PREFIXES = ("app/", "crates/", "xtask/", "patches/", "scripts/", "licenses/")
 MACOS_FILES = {"Cargo.toml", "Cargo.lock", "pins.json", "rust-toolchain.toml", "deny.toml", "justfile"}
 RELEASE_PREFIXES = ("xtask/", "patches/")
-RELEASE_FILES = {"Cargo.toml", "Cargo.lock", "pins.json"}
+RELEASE_FILES = {
+    "Cargo.toml",
+    "Cargo.lock",
+    "pins.json",
+    "scripts/bench_budget.py",
+    "docs/benchmarks/budgets.json",
+}
 WEBSITE_PREFIXES = ("website/",)
 ALL_PREFIXES = (".github/", ".astack/", ".claude/")
 
@@ -38,6 +44,10 @@ def classify_paths(paths: list[str], *, force_all: bool = False) -> dict[str, bo
             continue
         if path.startswith(ALL_PREFIXES):
             return {"run_macos": True, "run_website": True, "run_release_smoke": True}
+        if path.startswith(RELEASE_PREFIXES) or path in RELEASE_FILES:
+            run_macos = True
+            run_release_smoke = True
+            continue
         if path.startswith(INERT_PREFIXES) or path in INERT_FILES or (
             "/" not in path and not path.startswith(".") and path.endswith(".md")
         ):
@@ -48,9 +58,6 @@ def classify_paths(paths: list[str], *, force_all: bool = False) -> dict[str, bo
             matched = True
         if path.startswith(MACOS_PREFIXES) or path in MACOS_FILES:
             run_macos = True
-            matched = True
-        if path.startswith(RELEASE_PREFIXES) or path in RELEASE_FILES:
-            run_release_smoke = True
             matched = True
         if not matched:
             return {"run_macos": True, "run_website": True, "run_release_smoke": True}
