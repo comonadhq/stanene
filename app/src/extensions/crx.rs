@@ -297,8 +297,8 @@ mod tests {
             use std::sync::atomic::{AtomicU64, Ordering};
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let key_path =
-                std::env::temp_dir().join(format!("stanene-crx-key-{}-{n}.pem", std::process::id()));
+            let key_path = std::env::temp_dir()
+                .join(format!("stanene-crx-key-{}-{n}.pem", std::process::id()));
             std::fs::write(&key_path, &self.private_pem).unwrap();
             let mut cmd = Command::new("openssl")
                 .args(["dgst", "-sha256", "-sign"])

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "repo": "vahaah/stanene",
+  "license": "GPL-3.0-only",
+  "requiredCheck": "Check",
+  "commentRule": {
+    "scope": "changed-lines-only",
+    "maxInlineLines": 2,
+    "maxPublicDocLines": 12
+  },
+  "gates": {
+    "nameGate": "python3 -I scripts/name_gate.py",
+    "pins": "python3 -I scripts/check_pins.py",
+    "pythonTests": "python3 -I -m unittest discover -s scripts -p 'test_*.py'",
+    "rustFmt": "cargo fmt --check",
+    "rustClippy": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "rustTest": "cargo test --workspace --locked",
+    "cargoDeny": "cargo deny check advisories licenses bans sources",
+    "gitleaks": "gitleaks git --redact --config .gitleaks.toml"
+  }
+}

@@ -1,0 +1,59 @@
+name: Issue labels
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/workflows/issue-labels.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-labels
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'vahaah/stanene'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const labels = [
+              { name: 'bug', color: 'd73a4a', description: 'Reproducible defect' },
+              { name: 'enhancement', color: 'a2eeef', description: 'New feature or improvement' },
+              { name: 'needs-triage', color: 'fbca04', description: 'Waiting for initial triage' },
+              { name: 'needs more info', color: 'd876e3', description: 'Waiting on reporter details' },
+              { name: 'cef-update', color: 'b60205', description: 'Chromium or CEF engine update' },
+              { name: 'zed-bump', color: '0e8a16', description: 'Vendored gpui/Zed revision bump' },
+              { name: 'engine-change', color: 'd93f0b', description: 'Changes engine pins, patches, or entitlements' },
+              { name: 'security', color: 'b60205', description: 'Security issue or Chrome gap escalation' },
+              { name: 'sync-conflict', color: 'e99695', description: 'Upstream sync PR has merge conflicts' },
+              { name: 'needs-human-review', color: '5319e7', description: 'Auto-merge disabled; human review required' },
+            ];
+            for (const item of labels) {
+              try {
+                await github.rest.issues.updateLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: item.name,
+                  color: item.color,
+                  description: item.description,
+                });
+              } catch {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: item.name,
+                  color: item.color,
+                  description: item.description,
+                });
+              }
+            }

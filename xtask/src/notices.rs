@@ -325,7 +325,8 @@ fn sections(root: &Path, framework: &Path, sparkle: Option<&Path>) -> anyhow::Re
         });
     }
     sections.push(Section {
-        title: "agent-browser (https://github.com/vercel-labs/agent-browser), snapshot format".into(),
+        title: "agent-browser (https://github.com/vercel-labs/agent-browser), snapshot format"
+            .into(),
         body: read_text(&root.join("licenses/agent-browser/NOTICE"))?,
     });
     sections.push(Section {

@@ -1083,6 +1083,82 @@ def check_chromium_version(ctx):
     return browser
 
 
+@check("brand-identity", "Bundle, executable, About page, and MCP report Stanene with 0 old words")
+def check_brand_identity(ctx):
+    if not ctx.app:
+        raise Unavailable("an attached browser has no local bundle path")
+    bundle = ctx.app.bundle
+    if bundle.name not in {"stanene-browser.app", "Stanene Browser.app"}:
+        raise Failed(f"unexpected bundle name: {bundle.name}")
+    if ctx.app.executable.name != "stanene-browser":
+        raise Failed(f"unexpected executable name: {ctx.app.executable.name}")
+    with open(bundle / "Contents/Info.plist", "rb") as fh:
+        plist = plistlib.load(fh)
+    if plist.get("CFBundleIdentifier") != "uk.co.comonad.stanene":
+        raise Failed(f"unexpected CFBundleIdentifier: {plist.get('CFBundleIdentifier')!r}")
+
+    ctx.core_page()
+    mark = ctx.command("About Stanene")
+    target = ctx.any_target(f"{BRIDGE}about.html", 10)
+    if not target:
+        raise Failed(f"About Stanene opened no about.html page{ctx.said(mark)}")
+    about = ctx.attach(target)
+    info = about.eval(
+        "[document.title, document.querySelector('h1')?.textContent?.trim() || '', "
+        "document.querySelector('#source-row a')?.getAttribute('href') || '']"
+    )
+    ctx.command("Close Tab")
+    ctx.gone(target["id"], 5)
+    if info != ["About Stanene", "Stanene Browser", "https://github.com/vahaah/stanene"]:
+        raise Failed(f"unexpected About page content: {info!r}")
+
+    mcp_bin = bundle / "Contents/MacOS/stanene"
+    if not mcp_bin.is_file():
+        raise Failed(f"missing MCP binary at {mcp_bin}")
+    init_req = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "clientInfo": {"name": "smoke", "version": "1.0"},
+            },
+        }
+    )
+    mcp_proc = subprocess.run(
+        [str(mcp_bin), "mcp"],
+        input=init_req + "\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if mcp_proc.returncode != 0 or not mcp_proc.stdout.strip():
+        raise Failed(f"stanene mcp initialize failed: rc={mcp_proc.returncode} {mcp_proc.stderr.strip()}")
+    mcp_resp = json.loads(mcp_proc.stdout.splitlines()[0])
+    server_info = mcp_resp.get("result", {}).get("serverInfo", {})
+    if server_info.get("name") != "stanene" or server_info.get("title") != "Stanene":
+        raise Failed(f"unexpected MCP serverInfo: {server_info!r}")
+
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import name_gate
+
+    for flag in ("-a", "-el"):
+        proc = subprocess.run(
+            ["strings", flag, str(ctx.app.executable)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+            check=True,
+        )
+        hits = name_gate.scan_text_hashed(proc.stdout)
+        if hits:
+            raise Failed(f"strings {flag} on executable found {len(hits)} banned match(es)")
+    return f"{bundle.name}, mcp={server_info['name']}, strings=0"
+
+
 @check("webdriver", "navigator.webdriver stays false")
 def check_webdriver(ctx):
     value = ctx.page().eval("navigator.webdriver")

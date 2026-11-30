@@ -1,0 +1,52 @@
+name: PR size
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const total = (pr.additions || 0) + (pr.deletions || 0);
+            const size =
+              total < 10 ? 'size:XS' :
+              total < 50 ? 'size:S' :
+              total < 200 ? 'size:M' :
+              total < 500 ? 'size:L' :
+              total < 1000 ? 'size:XL' : 'size:XXL';
+            const existing = (pr.labels || []).map((l) => l.name);
+            for (const label of existing) {
+              if (label.startsWith('size:') && label !== size) {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  name: label,
+                }).catch(() => {});
+              }
+            }
+            if (!existing.includes(size)) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                labels: [size],
+              });
+            }

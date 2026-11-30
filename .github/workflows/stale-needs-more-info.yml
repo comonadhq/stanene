@@ -1,0 +1,30 @@
+name: Stale needs more info
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stale-needs-more-info
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    if: github.repository == 'vahaah/stanene'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-issue-labels: needs more info
+          days-before-issue-stale: 0
+          days-before-issue-close: 7
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          close-issue-message: Closing after 7 days with no response to `needs more info`. Reopen with details if this still reproduces.

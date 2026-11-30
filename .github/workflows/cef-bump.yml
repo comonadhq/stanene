@@ -1,0 +1,54 @@
+name: CEF bump
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      replay:
+        description: Optional path to saved sample fixture JSON for deterministic replay
+        type: string
+        default: ""
+      dry_run:
+        description: Print actions without modifying GitHub
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cef-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.repository == 'vahaah/stanene'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Run CEF bump classifier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLAY_PATH: ${{ inputs.replay }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$REPLAY_PATH" ]]; then
+            args+=(--replay "$REPLAY_PATH")
+          fi
+          if [[ "$DRY_RUN" == "true" || -z "${GH_TOKEN:-}" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 -I scripts/cef_bump.py "${args[@]}"

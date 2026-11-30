@@ -555,9 +555,23 @@ class Sources(unittest.TestCase):
         return (smoke.ROOT / path).read_text()
 
     def test_every_command_a_check_runs_is_in_the_table(self):
+        brand = self.source("app/src/brand.rs")
+        short_name = re.search(r'macro_rules!\s+short_name\s*\{\s*\(\)\s*=>\s*\{\s*"([^"]+)"', brand).group(1)
         table = self.source("app/src/actions.rs").split("commands![", 1)[1]
         table = table.split("];", 1)[0]
         names = set(re.findall(r'\(\s*"([^"]+)",\s*"[^"]*",', table))
+        for expr in re.findall(r'\(\s*concat!\((.*?)\),\s*"[^"]*",', table, re.DOTALL):
+            parts = []
+            for token in expr.split(","):
+                t = token.strip()
+                if not t:
+                    continue
+                if t == "crate::brand::short_name!()":
+                    parts.append(short_name)
+                elif t.startswith('"') and t.endswith('"'):
+                    parts.append(t[1:-1])
+            if parts:
+                names.add("".join(parts))
         used = set(re.findall(r'\.command\("([^"]+)"\)', self.script))
         used |= set(re.findall(r'\.stanene_page\("([^"]+)",', self.script))
         self.assertGreater(len(used), 10)
