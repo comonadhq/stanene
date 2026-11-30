@@ -141,7 +141,7 @@ class CefBumpClassificationTests(unittest.TestCase):
             t = pathlib.Path(tmp)
             bare = t / "origin.git"
             work = t / "work"
-            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
             _git(t, "clone", "-q", str(bare), str(work))
             _git(work, "checkout", "-q", "-b", "main")
             (work / "pins.json").write_text(json.dumps(BASE_PINS, indent=2) + "\n", encoding="utf-8")
@@ -191,7 +191,7 @@ class CefBumpClassificationTests(unittest.TestCase):
             t = pathlib.Path(tmp)
             bare = t / "origin.git"
             work = t / "work"
-            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
             _git(t, "clone", "-q", str(bare), str(work))
             _git(work, "checkout", "-q", "-b", "main")
             (work / "a.txt").write_text("base\n", encoding="utf-8")
@@ -304,7 +304,7 @@ class CefBumpClassificationTests(unittest.TestCase):
             t = pathlib.Path(tmp)
             bare = t / "origin.git"
             work = t / "work"
-            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
             _git(t, "clone", "-q", str(bare), str(work))
             _git(work, "checkout", "-q", "-b", "main")
             (work / "pins.json").write_text(json.dumps(BASE_PINS, indent=2) + "\n", encoding="utf-8")

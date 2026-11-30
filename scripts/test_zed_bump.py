@@ -75,7 +75,7 @@ class ZedBumpTests(unittest.TestCase):
             t = pathlib.Path(tmp)
             root, zed, clean_sha, _ = self._make_fixture(t)
             bare = t / "origin.git"
-            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
             _git(root, "init", "-q", "-b", "main")
             _git(root, "remote", "add", "origin", str(bare))
             _git(root, "add", ".")
@@ -118,7 +118,7 @@ class ZedBumpTests(unittest.TestCase):
             root, zed, clean_sha, _ = self._make_fixture(t)
             (root / "Cargo.lock").write_text('version = 4\n# old\n', encoding="utf-8")
             bare = t / "origin.git"
-            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
             _git(root, "init", "-q", "-b", "main")
             _git(root, "remote", "add", "origin", str(bare))
             _git(root, "add", ".")
@@ -160,7 +160,7 @@ class ZedBumpTests(unittest.TestCase):
             (root / "pins.json").write_text(json.dumps(base_pins, indent=2) + "\n", encoding="utf-8")
 
             bare = t / "origin.git"
-            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "init", "-q", "--bare", "-b", "main", str(bare))
             _git(root, "init", "-q", "-b", "main")
             _git(root, "remote", "add", "origin", str(bare))
             _git(root, "add", ".")
