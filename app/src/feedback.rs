@@ -118,7 +118,7 @@ fn write_log_to_send() -> Option<PathBuf> {
     if current.is_empty() && previous.is_empty() {
         return None;
     }
-    let home = std::env::var("HOME").ok();
+    let home = brand::home().map(|path| path.to_string_lossy().into_owned());
     let text = log_to_send(&previous, &current, home.as_deref(), SENT_LOG_CAP);
     let path = brand::logs_dir()?.join(SENT_LOG_NAME);
     match fs::write(&path, text) {

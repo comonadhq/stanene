@@ -649,7 +649,8 @@ fn main() {
         // a scratch folder.
         download_dir: dev::var_os("STANENE_DOWNLOAD_DIR")
             .map(Into::into)
-            .or_else(|| chosen.downloads_dir.clone()),
+            .or_else(|| chosen.downloads_dir.clone())
+            .or_else(|| brand::home().map(|home| home.join("Downloads"))),
         spellcheck_languages: if chosen.languages.is_empty() {
             spelling::languages()
         } else {

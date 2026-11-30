@@ -231,7 +231,7 @@ impl Notice {
 
 /// A path as it is shown to the person: from the home folder.
 fn shown_path(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::brand::home();
     match home.and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
         Some(inside) => format!("~/{}", inside.display()),
         None => path.display().to_string(),

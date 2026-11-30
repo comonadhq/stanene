@@ -54,8 +54,70 @@ fn logs_dir_in(home: &Path) -> PathBuf {
     library(home).join("Logs").join(NAME)
 }
 
-fn home() -> Option<PathBuf> {
+fn resolve_home(
+    hooks_allowed: bool,
+    env_home: Option<PathBuf>,
+    passwd_home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if hooks_allowed {
+        env_home.or(passwd_home)
+    } else {
+        passwd_home
+    }
+}
+
+#[cfg(unix)]
+fn passwd_home() -> Option<PathBuf> {
+    use std::ffi::{CStr, OsString};
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let uid = unsafe { libc::getuid() };
+    let mut buf_len = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
+        n if n > 0 => n as usize,
+        _ => 16_384,
+    };
+    loop {
+        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut buf = vec![0u8; buf_len];
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: `getpwuid_r` writes into `pwd` and `buf` and sets `result`.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid,
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == libc::ERANGE && buf_len < 1024 * 1024 {
+            buf_len *= 2;
+            continue;
+        }
+        if rc != 0 || result.is_null() {
+            return None;
+        }
+        // SAFETY: `result` points to the initialized `pwd` with valid `pw_dir`.
+        let dir = unsafe { (*result).pw_dir };
+        if dir.is_null() {
+            return None;
+        }
+        let bytes = unsafe { CStr::from_ptr(dir) }.to_bytes();
+        return (!bytes.is_empty()).then(|| PathBuf::from(OsString::from_vec(bytes.to_vec())));
+    }
+}
+
+#[cfg(not(unix))]
+fn passwd_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
+}
+
+pub fn home() -> Option<PathBuf> {
+    resolve_home(
+        crate::dev::hooks_allowed(),
+        std::env::var_os("HOME").map(PathBuf::from),
+        passwd_home(),
+    )
 }
 
 /// `~/Library/Application Support/<name>`. Everything the browser keeps
@@ -148,5 +210,17 @@ mod tests {
         std::os::unix::fs::symlink("here-2000000000", &lock).unwrap();
         assert!(!profile_in_use(&dir));
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn signed_builds_ignore_home_env_var() {
+        let env = Some(PathBuf::from("/tmp/attacker-home"));
+        let real = Some(PathBuf::from("/Users/victim"));
+        assert_eq!(resolve_home(false, env.clone(), real.clone()), real);
+        assert_eq!(resolve_home(false, env.clone(), None), None);
+        assert_eq!(resolve_home(true, env.clone(), real.clone()), env);
+        assert_eq!(resolve_home(true, None, real.clone()), real);
+        let actual = passwd_home().unwrap();
+        assert!(actual.is_absolute());
     }
 }

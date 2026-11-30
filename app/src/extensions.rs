@@ -572,6 +572,16 @@ pub fn installed_dirs() -> Vec<PathBuf> {
 }
 
 fn installed_dirs_in(root: &Path) -> Vec<PathBuf> {
+    installed_dirs_in_with(root, crate::dev::hooks_allowed(), |file| {
+        crate::prefs::verify_signed("installed", file)
+    })
+}
+
+fn installed_dirs_in_with(
+    root: &Path,
+    allow_adopt: bool,
+    verify: impl Fn(&Map<String, Value>) -> bool,
+) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -581,7 +591,13 @@ fn installed_dirs_in(root: &Path) -> Vec<PathBuf> {
         .filter(|path| path.join("manifest.json").is_file() && !is_staging(path))
         .collect();
     dirs.sort();
-    let record = read_installed(root).unwrap_or_else(|| record_present(root, &dirs));
+    let record = read_installed_with(root, &verify).unwrap_or_else(|| {
+        if allow_adopt {
+            record_present(root, &dirs)
+        } else {
+            Map::new()
+        }
+    });
     dirs.retain(|dir| {
         if is_impostor(dir) {
             log::error!(
@@ -615,6 +631,13 @@ fn installed_path(root: &Path) -> PathBuf {
 /// has been moved aside, and taking its absence as "never" would trust
 /// whatever is in the folder again.
 fn read_installed(root: &Path) -> Option<InstalledRecord> {
+    read_installed_with(root, |file| crate::prefs::verify_signed("installed", file))
+}
+
+fn read_installed_with(
+    root: &Path,
+    verify: impl Fn(&Map<String, Value>) -> bool,
+) -> Option<InstalledRecord> {
     let file = match crate::prefs::load_object(&installed_path(root)) {
         crate::prefs::Loaded::Missing => return None,
         crate::prefs::Loaded::Damaged => {
@@ -626,6 +649,10 @@ fn read_installed(root: &Path) -> Option<InstalledRecord> {
         }
         loaded => loaded.into_map(),
     };
+    if !verify(&file) {
+        log::error!("the record of installed extensions failed integrity check; none will load");
+        return Some(Map::new());
+    }
     Some(match file.get("extensions") {
         Some(Value::Object(record)) => record.clone(),
         _ => Map::new(),
@@ -639,7 +666,8 @@ fn write_installed(root: &Path, record: InstalledRecord) -> Result<(), String> {
         loaded => loaded.into_map(),
     };
     file.insert("extensions".into(), Value::Object(record));
-    crate::prefs::write_versioned(&path, file, INSTALLED_VERSION).map_err(|error| error.to_string())
+    crate::prefs::write_versioned_signed(&path, file, INSTALLED_VERSION, "installed")
+        .map_err(|error| error.to_string())
 }
 
 /// An extension's version as its manifest says it.
@@ -1417,10 +1445,10 @@ pub fn set_pinned(pins: &[String]) {
 /// Lets password managers reach their desktop apps. Chromium reads these from
 /// the profile, and the apps only ever write them for browsers they know.
 pub fn copy_native_hosts() {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = crate::brand::home() else {
         return;
     };
-    let support = PathBuf::from(home).join("Library/Application Support");
+    let support = home.join("Library/Application Support");
     let folders: Vec<_> = NATIVE_HOST_FOLDERS
         .iter()
         .map(|folder| support.join(folder))
@@ -2199,6 +2227,46 @@ mod tests {
         install_for(&staged(&new, &target), MAIN_PROFILE).unwrap();
         assert!(!target.join("planted.js").exists());
         assert_eq!(installed_dirs_in(&root), std::slice::from_ref(&target));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn signed_mode_never_adopts_unrecorded_or_tampered_extensions() {
+        let root = scratch("record-signed");
+        extension_folder(&root.join("planted"), "1");
+        extension_folder(&root.join(CORE_DIR), "1");
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |_| true),
+            [root.join(CORE_DIR)]
+        );
+        let key = [9u8; 32];
+        let mut record = Map::new();
+        record.insert("planted".into(), json!({ "version": "1" }));
+        let mut file = Map::new();
+        file.insert("extensions".into(), Value::Object(record));
+        file.insert("version".into(), Value::from(INSTALLED_VERSION));
+        crate::keychain::sign_object(&key, "installed", &mut file);
+        crate::prefs::write_atomic(
+            &installed_path(&root),
+            Value::Object(file).to_string().as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |map| crate::keychain::verify_object(
+                &key,
+                "installed",
+                map
+            )),
+            [root.join("planted"), root.join(CORE_DIR)]
+        );
+        assert_eq!(
+            installed_dirs_in_with(&root, false, |map| crate::keychain::verify_object(
+                &[1u8; 32],
+                "installed",
+                map
+            )),
+            [root.join(CORE_DIR)]
+        );
         fs::remove_dir_all(&root).ok();
     }
 

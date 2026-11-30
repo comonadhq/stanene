@@ -56,7 +56,24 @@ impl Access {
         let Some(path) = path() else {
             return Self::default();
         };
-        Self::from_map(&crate::prefs::load_object(&path).into_map())
+        Self::load_from_with(&path, |map| {
+            crate::prefs::verify_signed("agent-access", map)
+        })
+    }
+
+    fn load_from_with(
+        path: &std::path::Path,
+        verify: impl Fn(&Map<String, Value>) -> bool,
+    ) -> Self {
+        let map = crate::prefs::load_object(path).into_map();
+        if map.is_empty() {
+            return Self::default();
+        }
+        if !verify(&map) {
+            log::warn!("agent-access failed integrity check; revoking space access");
+            return Self::default();
+        }
+        Self::from_map(&map)
     }
 
     pub fn level(&self, space: u64) -> Level {
@@ -90,7 +107,7 @@ impl Access {
     fn save(&self) -> io::Result<()> {
         let path = path()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "there is no profile folder"))?;
-        crate::prefs::write_versioned(&path, self.to_map(), VERSION)
+        crate::prefs::write_versioned_signed(&path, self.to_map(), VERSION, "agent-access")
     }
 
     fn from_map(map: &Map<String, Value>) -> Self {
@@ -165,5 +182,24 @@ mod tests {
         for level in [Level::NoAccess, Level::Ask, Level::Allowed] {
             assert_eq!(Level::parse(level.as_str()), Some(level));
         }
+    }
+
+    #[test]
+    fn unverified_access_file_revokes_all_spaces() {
+        let dir = std::env::temp_dir().join(format!("stanene-access-mac-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let file = dir.join(FILE);
+        let mut access = Access::default();
+        access.levels.insert(7, Level::Allowed);
+        crate::prefs::write_versioned(&file, access.to_map(), VERSION).unwrap();
+        assert_eq!(
+            Access::load_from_with(&file, |_| false).level(7),
+            Level::NoAccess
+        );
+        assert_eq!(
+            Access::load_from_with(&file, |_| true).level(7),
+            Level::Allowed
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

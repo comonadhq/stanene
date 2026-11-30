@@ -339,8 +339,8 @@ fn pdf_file_name(title: &str) -> String {
 }
 
 fn downloads_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Downloads"))
+    crate::brand::home()
+        .map(|home| home.join("Downloads"))
         .unwrap_or_else(std::env::temp_dir)
 }
 

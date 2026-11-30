@@ -373,11 +373,23 @@ fn path() -> Option<PathBuf> {
 /// so one bad write does not reset every setting and bring the welcome page
 /// back. Only with no good copy at all does this give the defaults.
 pub fn read_from(path: &Path) -> Settings {
+    read_from_with(path, |file| crate::prefs::verify_signed("settings", file))
+}
+
+fn read_from_with(
+    path: &Path,
+    verify: impl Fn(&serde_json::Map<String, Value>) -> bool,
+) -> Settings {
     let file = crate::prefs::load_object(path).into_map();
     if crate::prefs::version_of(&file) > VERSION {
         log::warn!("the settings file is from a newer version; using what can be read");
     }
-    Settings::from_json(&Value::Object(file))
+    let mut settings = Settings::from_json(&Value::Object(file.clone()));
+    if settings.agents && !verify(&file) {
+        log::warn!("settings failed integrity check; disabling agents");
+        settings.agents = false;
+    }
+    settings
 }
 
 /// Saves settings into the file, over what it had for each, and leaves the
@@ -391,7 +403,7 @@ pub fn write_to(path: &Path, settings: &Settings) -> std::io::Result<()> {
     if let Value::Object(known) = settings.to_json() {
         file.extend(known);
     }
-    crate::prefs::write_versioned(path, file, VERSION)
+    crate::prefs::write_versioned_signed(path, file, VERSION, "settings")
 }
 
 static CURRENT: RwLock<Option<Arc<Settings>>> = RwLock::new(None);
@@ -699,5 +711,20 @@ mod tests {
         for bad in ["", "e", "english", "en_US", "en--US", "en,sv", "--x"] {
             assert!(!is_language_tag(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn unverified_settings_disable_agents() {
+        let dir = std::env::temp_dir().join(format!("stanene-settings-mac-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let file = dir.join("settings.json");
+        let settings = Settings {
+            agents: true,
+            ..Settings::default()
+        };
+        write_to(&file, &settings).unwrap();
+        assert!(!read_from_with(&file, |_| false).agents);
+        assert!(read_from_with(&file, |_| true).agents);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

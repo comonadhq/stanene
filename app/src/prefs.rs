@@ -244,6 +244,28 @@ pub fn write_versioned(path: &Path, mut map: Map<String, Value>, version: u64) -
     write_atomic(path, Value::Object(map).to_string().as_bytes())
 }
 
+pub fn write_versioned_signed(
+    path: &Path,
+    mut map: Map<String, Value>,
+    version: u64,
+    domain: &str,
+) -> io::Result<()> {
+    keep_newer_aside(path, version)?;
+    map.insert("version".into(), Value::from(version));
+    if let Some(key) = crate::keychain::integrity_key() {
+        crate::keychain::sign_object(&key, domain, &mut map);
+    }
+    write_atomic(path, Value::Object(map).to_string().as_bytes())
+}
+
+pub fn verify_signed(domain: &str, map: &Map<String, Value>) -> bool {
+    if crate::dev::hooks_allowed() {
+        return true;
+    }
+    crate::keychain::integrity_key()
+        .is_some_and(|key| crate::keychain::verify_object(&key, domain, map))
+}
+
 /// Copies the file at `path` aside if a build newer than one that knows
 /// `known` wrote it. See [`write_versioned`].
 fn keep_newer_aside(path: &Path, known: u64) -> io::Result<()> {
