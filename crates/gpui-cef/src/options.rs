@@ -51,6 +51,7 @@ pub struct RuntimeOptions {
     /// they turn off the sandbox, fake the camera and microphone, and print
     /// every key pressed. macOS (CEF) only.
     pub dev_switches: bool,
+    pub protected_extension_id: Option<String>,
 }
 
 impl Default for RuntimeOptions {
@@ -69,6 +70,7 @@ impl Default for RuntimeOptions {
             accept_languages: Vec::new(),
             ignore_command_line: false,
             dev_switches: false,
+            protected_extension_id: None,
         }
     }
 }

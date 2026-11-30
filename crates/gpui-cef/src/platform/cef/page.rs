@@ -150,6 +150,8 @@ pub(crate) struct PageState {
     /// Where the main frame may go while it is held in place: see
     /// [`crate::Webview::hold_in_place`].
     held_to: RefCell<Option<String>>,
+    allowed_navigation: RefCell<Option<String>>,
+    allow_history_navigation: Cell<bool>,
     /// The password manager's offer to save a sign-in made here.
     pub(crate) passwords: super::passwords::PasswordState,
 }
@@ -175,6 +177,8 @@ impl PageState {
             save_as: RefCell::new(None),
             navigating: RefCell::new(String::new()),
             held_to: RefCell::new(None),
+            allowed_navigation: RefCell::new(None),
+            allow_history_navigation: Cell::new(false),
             passwords: Default::default(),
         })
     }
@@ -198,6 +202,14 @@ impl PageState {
     /// See [`crate::Webview::hold_in_place`].
     pub(crate) fn hold_to(&self, prefix: Option<String>) {
         *self.held_to.borrow_mut() = prefix;
+    }
+
+    pub(crate) fn allow_navigation(&self, url: &str) {
+        *self.allowed_navigation.borrow_mut() = Some(url.to_string());
+    }
+
+    pub(crate) fn allow_history_navigation(&self) {
+        self.allow_history_navigation.set(true);
     }
 
     /// Whether the main frame may go to `url` as it is held: only to the
@@ -400,11 +412,36 @@ wrap_request_handler! {
             let Some(url) = request.map(|request| text(&request.url())) else {
                 return 0;
             };
-            if frame.as_ref().is_some_and(|frame| frame.is_main() != 0) {
-                if !self.page.may_go_to(&url) {
-                    log::debug!("held in place: not going to {url}");
-                    return 1;
-                }
+            let is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
+            let current = frame_url(frame.as_deref());
+            let protected = super::protected_extension_id();
+            let allowed = if is_main {
+                self.page.allowed_navigation.borrow_mut().take()
+            } else {
+                None
+            };
+            let allow_history = if is_main {
+                self.page.allow_history_navigation.replace(false)
+            } else {
+                false
+            };
+            if is_main && !self.page.may_go_to(&url) {
+                log::debug!("held in place: not going to {url}");
+                return 1;
+            }
+            if !may_browse_restricted(
+                protected.as_deref(),
+                &current,
+                allowed.as_deref(),
+                allow_history,
+                is_main,
+                &url,
+            ) {
+                log::warn!("blocked unauthorized navigation to restricted target");
+                log::debug!("blocked restricted navigation to {url} from {current}");
+                return 1;
+            }
+            if is_main {
                 self.page.navigating.replace(url.clone());
             }
             if crate::is_browser_url(&url) {
@@ -1063,6 +1100,54 @@ fn may_go(held: Option<&str>, showing: &str, broken: bool, url: &str) -> bool {
     page == held && (url != showing || broken)
 }
 
+fn extension_origin_matches(url: &str, ext_id: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("chrome-extension://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    host == ext_id.to_ascii_lowercase()
+}
+
+fn is_file_url(url: &str) -> bool {
+    url.get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
+}
+
+fn strip_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or_default()
+}
+
+fn matches_allowed_target(allowed: Option<&str>, target: &str) -> bool {
+    let Some(allowed) = allowed else {
+        return false;
+    };
+    strip_fragment(allowed).eq_ignore_ascii_case(strip_fragment(target))
+}
+
+fn may_browse_restricted(
+    protected_ext_id: Option<&str>,
+    current_frame_url: &str,
+    allowed_browser_url: Option<&str>,
+    allow_history: bool,
+    is_main_frame: bool,
+    target_url: &str,
+) -> bool {
+    if let Some(ext_id) = protected_ext_id {
+        if extension_origin_matches(target_url, ext_id) {
+            return extension_origin_matches(current_frame_url, ext_id)
+                || (is_main_frame
+                    && (allow_history || matches_allowed_target(allowed_browser_url, target_url)));
+        }
+    }
+    if is_file_url(target_url) {
+        return is_file_url(current_frame_url)
+            || (is_main_frame
+                && (allow_history || matches_allowed_target(allowed_browser_url, target_url)));
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,5 +1217,68 @@ mod tests {
             crash_kind(TerminationStatus::ABNORMAL_TERMINATION),
             CrashKind::Crashed
         );
+    }
+
+    #[test]
+    fn restricted_navigations_require_browser_or_same_origin() {
+        let core = Some("akjfmjihmdnkfggmojenmphcmjokccmj");
+        let settings =
+            "chrome-extension://akjfmjihmdnkfggmojenmphcmjokccmj/stanene_bridge/settings.html";
+        let web = "https://example.com/";
+        assert!(!may_browse_restricted(
+            core, web, None, false, true, settings
+        ));
+        assert!(!may_browse_restricted(
+            core,
+            "chrome-extension://otherextensionidotherextensionid/page.html",
+            None,
+            false,
+            true,
+            settings
+        ));
+        assert!(!may_browse_restricted(
+            core,
+            web,
+            Some(settings),
+            false,
+            false,
+            settings
+        ));
+        assert!(may_browse_restricted(
+            core,
+            web,
+            Some(settings),
+            false,
+            true,
+            settings
+        ));
+        assert!(may_browse_restricted(
+            core, settings, None, false, true, settings
+        ));
+        assert!(may_browse_restricted(core, web, None, true, true, settings));
+        assert!(!may_browse_restricted(
+            core,
+            web,
+            None,
+            false,
+            true,
+            "file:///etc/passwd"
+        ));
+        assert!(may_browse_restricted(
+            core,
+            web,
+            Some("file:///tmp/a.html"),
+            false,
+            true,
+            "file:///tmp/a.html"
+        ));
+        assert!(may_browse_restricted(
+            core,
+            web,
+            None,
+            false,
+            true,
+            "https://rust-lang.org/"
+        ));
     }
 }

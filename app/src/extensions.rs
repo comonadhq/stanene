@@ -612,8 +612,20 @@ fn installed_dirs_in_with(
                 "ignored the extension folder {}: the browser did not install it",
                 dir.display()
             );
+            return false;
         }
-        known
+        if !is_core(dir) {
+            if let Ok(manifest) = read_manifest(dir) {
+                if let Some(permission) = blocked_permission(&manifest) {
+                    log::error!(
+                        "ignored the extension folder {}: permission {permission:?} is not allowed",
+                        dir.display()
+                    );
+                    return false;
+                }
+            }
+        }
+        true
     });
     dirs
 }
@@ -983,22 +995,76 @@ fn files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts the bridge's script first in an HTML page, inside `<head>` when there
-/// is one, so it runs before anything of the page's.
+const BLOCKED_PERMISSIONS: &[&str] = &["management", "debugger"];
+
+fn blocked_permission(manifest: &Map<String, Value>) -> Option<&'static str> {
+    for key in ["permissions", "optional_permissions"] {
+        let Some(items) = manifest.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items.iter().filter_map(Value::as_str) {
+            if let Some(blocked) = BLOCKED_PERMISSIONS.iter().find(|&&name| name == item) {
+                return Some(blocked);
+            }
+        }
+    }
+    None
+}
+
+fn find_tag_end(lower: &[u8], tag: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < lower.len() {
+        if lower[i..].starts_with(b"<!--") {
+            let end = lower[i + 4..]
+                .windows(3)
+                .position(|w| w == b"-->")
+                .map_or(lower.len(), |pos| i + 4 + pos + 3);
+            i = end;
+            continue;
+        }
+        if lower[i..].starts_with(b"<?") {
+            let end = lower[i + 2..]
+                .windows(2)
+                .position(|w| w == b"?>")
+                .map_or(lower.len(), |pos| i + 2 + pos + 2);
+            i = end;
+            continue;
+        }
+        if lower[i..].starts_with(tag)
+            && lower
+                .get(i + tag.len())
+                .is_some_and(|b| matches!(b, b'>' | b' ' | b'\n' | b'\t' | b'\r'))
+        {
+            return lower[i..]
+                .iter()
+                .position(|b| *b == b'>')
+                .map(|pos| i + pos + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn after_leading_xml_prolog(html: &[u8]) -> usize {
+    let mut i = 0;
+    while i < html.len() && html[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if html[i..].starts_with(b"<?") {
+        if let Some(end) = html[i + 2..].windows(2).position(|w| w == b"?>") {
+            return i + 2 + end + 2;
+        }
+    }
+    0
+}
+
 fn with_shim(html: &[u8]) -> Vec<u8> {
     let tag = format!("<script src=\"/{BRIDGE_DIR}/shim.js\"></script>");
     let lower = html.to_ascii_lowercase();
-    let after_tag = |name: &[u8]| {
-        let start = lower.windows(name.len() + 1).position(|window| {
-            &window[..name.len()] == name
-                && matches!(window[name.len()], b'>' | b' ' | b'\n' | b'\t' | b'\r')
-        })?;
-        Some(start + lower[start..].iter().position(|byte| *byte == b'>')? + 1)
-    };
-    let at = after_tag(b"<head")
-        .or_else(|| after_tag(b"<html"))
-        .or_else(|| after_tag(b"<!doctype"))
-        .unwrap_or(0);
+    let at = find_tag_end(&lower, b"<head")
+        .or_else(|| find_tag_end(&lower, b"<html"))
+        .or_else(|| find_tag_end(&lower, b"<!doctype"))
+        .unwrap_or_else(|| after_leading_xml_prolog(html));
     [&html[..at], tag.as_bytes(), &html[at..]].concat()
 }
 
@@ -1031,6 +1097,11 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
             ))
         }
         None => return Err("its manifest has no version".into()),
+    }
+    if let Some(permission) = blocked_permission(&manifest) {
+        return Err(format!(
+            "extensions requesting the `{permission}` permission cannot be installed"
+        ));
     }
     fs::write(
         dir.join(MANIFEST_BACKUP),
@@ -1078,7 +1149,10 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
     files(dir, &mut found)?;
     for file in found {
         let is_html = file.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+            extension.eq_ignore_ascii_case("html")
+                || extension.eq_ignore_ascii_case("htm")
+                || extension.eq_ignore_ascii_case("xhtml")
+                || extension.eq_ignore_ascii_case("xht")
         });
         if is_html && !file.starts_with(&bridge) {
             let html = fs::read(&file).map_err(|error| error.to_string())?;
@@ -1702,6 +1776,56 @@ mod tests {
             shimmed("<header>x</header>"),
             format!("{tag}<header>x</header>")
         );
+        assert_eq!(
+            shimmed("<!-- <head> --><head><script src=a.js></script></head>"),
+            format!("<!-- <head> --><head>{tag}<script src=a.js></script></head>")
+        );
+        assert_eq!(
+            shimmed("<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head></head></html>"),
+            format!("<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head>{tag}</head></html>")
+        );
+        assert_eq!(
+            shimmed("<?xml version=\"1.0\"?><p/>"),
+            format!("<?xml version=\"1.0\"?>{tag}<p/>")
+        );
+    }
+
+    #[test]
+    fn xhtml_pages_get_shimmed_and_privileged_permissions_are_blocked() {
+        let dir = scratch("xhtml-and-priv");
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{"manifest_version":3,"name":"A","version":"1"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("page.xhtml"),
+            "<?xml version=\"1.0\"?><html><head></head></html>",
+        )
+        .unwrap();
+        add_bridge(&dir, None).unwrap();
+        assert!(fs::read_to_string(dir.join("page.xhtml"))
+            .unwrap()
+            .contains("shim.js"));
+        fs::remove_dir_all(&dir).ok();
+
+        for (field, perm) in [
+            ("permissions", "management"),
+            ("optional_permissions", "management"),
+            ("permissions", "debugger"),
+        ] {
+            let blocked = scratch(&format!("blocked-{field}-{perm}"));
+            fs::write(
+                blocked.join("manifest.json"),
+                format!(
+                    r#"{{"manifest_version":3,"name":"B","version":"1","{field}":["{perm}"]}}"#
+                ),
+            )
+            .unwrap();
+            let err = add_bridge(&blocked, None).unwrap_err();
+            assert!(err.contains(perm), "{err}");
+            fs::remove_dir_all(&blocked).ok();
+        }
     }
 
     #[test]

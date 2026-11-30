@@ -376,6 +376,12 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
     }
 
     DOWNLOAD_DIR.with(|dir| *dir.borrow_mut() = options.download_dir.clone());
+    PROTECTED_EXTENSION.with(|ext| {
+        *ext.borrow_mut() = options
+            .protected_extension_id
+            .as_deref()
+            .map(|id| id.to_ascii_lowercase());
+    });
 
     Ok(Runtime(Rc::new(RuntimeInner {
         _loader: loader,
@@ -427,6 +433,7 @@ impl CommandLineArgs {
 thread_local! {
     /// See [`RuntimeOptions::download_dir`].
     static DOWNLOAD_DIR: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    static PROTECTED_EXTENSION: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Each profile's request context. CEF wants one per folder, however many
     /// pages use it.
     static PROFILES: RefCell<HashMap<std::path::PathBuf, Profile>> =
@@ -443,6 +450,10 @@ fn download_dir() -> std::path::PathBuf {
             std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Downloads"))
         })
         .unwrap_or_else(std::env::temp_dir)
+}
+
+pub(crate) fn protected_extension_id() -> Option<String> {
+    PROTECTED_EXTENSION.with(|ext| ext.borrow().clone())
 }
 
 /// A profile opened this run. Chromium loads it in the background, and until
@@ -800,6 +811,7 @@ impl Webview {
             options.ephemeral,
             options.answers_requests,
         );
+        page.allow_navigation(&options.url);
         shared.set_popup_template(PopupTemplate {
             context_menu: options.context_menu,
             reserved_shortcuts: shared.reserved_shortcuts(),
@@ -1053,6 +1065,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.load_url(url);
         }
+        self.page.allow_navigation(url);
         if let Some(frame) = self.browser.as_ref().and_then(|b| b.main_frame()) {
             frame.load_url(Some(&url.into()));
         }
@@ -1073,6 +1086,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_back();
         }
+        self.page.allow_history_navigation();
         if let Some(browser) = &self.browser {
             browser.go_back();
         }
@@ -1083,6 +1097,7 @@ impl Webview {
         if let Some(page) = self.shared.webkit() {
             return page.go_forward();
         }
+        self.page.allow_history_navigation();
         if let Some(browser) = &self.browser {
             browser.go_forward();
         }

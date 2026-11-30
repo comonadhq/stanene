@@ -662,6 +662,7 @@ fn main() {
         // profile. The engine's own switches still go through.
         ignore_command_line: !dev::hooks_allowed(),
         dev_switches: dev::hooks_allowed(),
+        protected_extension_id: Some(extensions::CORE_ID.into()),
         ..Default::default()
     }) {
         Ok(runtime) => runtime,
