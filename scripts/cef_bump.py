@@ -365,6 +365,33 @@ def git_push_branch(root: pathlib.Path, branch: str) -> None:
     _run_git(root, ["push", "--force", "-u", "origin", branch], use_auth=True)
 
 
+def remote_branch_exists(root: pathlib.Path, branch: str) -> bool:
+    out = _run_git(root, ["ls-remote", "--heads", "origin", branch], use_auth=True).strip()
+    return bool(out)
+
+
+def should_preserve_major_branch(
+    root: pathlib.Path,
+    branch: str,
+    target_crate: str,
+    *,
+    base_ref: str = "origin/main",
+) -> bool:
+    if not remote_branch_exists(root, branch):
+        return False
+    if base_ref.startswith("origin/"):
+        _run_git(root, ["fetch", "origin", base_ref.removeprefix("origin/")], use_auth=True)
+    _run_git(root, ["fetch", "origin", branch], use_auth=True)
+    ahead_out = _run_git(root, ["rev-list", "--count", f"{base_ref}..origin/{branch}"]).strip()
+    if int(ahead_out or "0") > 1:
+        return True
+    try:
+        remote_pins = json.loads(_run_git(root, ["show", f"origin/{branch}:pins.json"]))
+    except (RuntimeError, json.JSONDecodeError):
+        return True
+    return remote_pins.get("cef_crate") == target_crate
+
+
 def git_commit_and_push(
     root: pathlib.Path,
     branch: str,
@@ -706,6 +733,12 @@ def execute_actions(
                 pins["cef_commit"],
                 commit_map=commit_map,
             )
+
+            if not dry_run and is_major and commit_and_push and should_preserve_major_branch(
+                root, branch, cef_crate, base_ref=base_ref
+            ):
+                results.append({"kind": action.kind, "branch": branch, "status": "preserved"})
+                continue
 
             if not dry_run:
                 if commit_and_push:

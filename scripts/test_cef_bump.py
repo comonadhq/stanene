@@ -273,6 +273,76 @@ class CefBumpClassificationTests(unittest.TestCase):
         self.assertGreater(vendor_pos, 0, "cef-bump.yml must bootstrap vendor/zed")
         self.assertLess(vendor_pos, bump_pos, "vendor-gpui.sh must run before cef_bump.py")
 
+    def test_existing_major_branch_with_repair_commits_is_preserved(self):
+        now = datetime.datetime(2026, 12, 10, 0, 0, tzinfo=datetime.UTC)
+        actions = cef_bump.classify(
+            BASE_PINS,
+            index={
+                "macosarm64": {
+                    "versions": [
+                        {
+                            "channel": "stable",
+                            "cef_version": "160.0.2+gabcdef2+chromium-160.0.8200.20",
+                            "chromium_version": "160.0.8200.20",
+                            "files": [{"last_modified": "2026-12-09T05:00:00Z"}],
+                        }
+                    ]
+                }
+            },
+            crate={
+                "versions": [
+                    {"num": "160.0.1+160.0.2", "yanked": False},
+                    {"num": "158.0.0+158.0.6", "yanked": False},
+                ]
+            },
+            chrome_stable=[],
+            chrome_extended=[],
+            now=now,
+        )
+        forge = cef_bump.DryRunForge()
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            bare = t / "origin.git"
+            work = t / "work"
+            _git(t, "init", "-q", "--bare", str(bare))
+            _git(t, "clone", "-q", str(bare), str(work))
+            _git(work, "checkout", "-q", "-b", "main")
+            (work / "pins.json").write_text(json.dumps(BASE_PINS, indent=2) + "\n", encoding="utf-8")
+            (work / "Cargo.toml").write_text('[workspace.dependencies]\ncef = "158"\n', encoding="utf-8")
+            _git(work, "add", ".")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "init")
+            _git(work, "push", "-q", "-u", "origin", "main")
+
+            _git(work, "checkout", "-q", "-b", "bot/cef-major-160")
+            (work / "pins.json").write_text(
+                json.dumps({**BASE_PINS, "cef_crate": "160.0.0+160.0.1", "cef_version": "160.0.1"}) + "\n",
+                encoding="utf-8",
+            )
+            _git(work, "add", "pins.json")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "initial bot major")
+            (work / "repair.rs").write_text("// human or cef-fix repair\n", encoding="utf-8")
+            _git(work, "add", "repair.rs")
+            _git(work, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "fix CEF 160 API")
+            _git(work, "push", "-q", "-u", "origin", "bot/cef-major-160")
+            _git(work, "checkout", "-q", "main")
+
+            res = cef_bump.execute_actions(
+                work,
+                BASE_PINS,
+                actions,
+                forge,
+                dry_run=False,
+                commit_and_push=True,
+                run_cargo_update=False,
+                commit_map={"abcdef2": "d" * 40},
+            )
+            self.assertEqual(res, [{"kind": "major", "branch": "bot/cef-major-160", "status": "preserved"}])
+            self.assertEqual(len(forge.prs), 0)
+            self.assertEqual(
+                _git(bare, "show", "refs/heads/bot/cef-major-160:repair.rs"),
+                "// human or cef-fix repair",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
