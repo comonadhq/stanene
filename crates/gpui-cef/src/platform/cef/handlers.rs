@@ -122,6 +122,9 @@ wrap_app! {
                     command_line,
                     "SuppressFullscreenFromUnfocusedView",
                 );
+
+                // FedCM UI expects a Chrome BrowserWindowInterface; Alloy tabs lack one and crash.
+                super::devtools_pipe::disable_feature(command_line, "FedCm");
             }
             if let Some(port) = self.config.remote_debugging_port {
                 command_line.append_switch_with_value(
