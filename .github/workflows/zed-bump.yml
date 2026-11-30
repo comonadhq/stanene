@@ -1,0 +1,59 @@
+name: Zed gpui bump
+
+on:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      target_rev:
+        description: Optional 40-char Zed git commit SHA to test
+        type: string
+        default: ""
+      dry_run:
+        description: Test patch apply without pushing branches or opening PRs
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zed-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.repository == 'vahaah/stanene'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+      - name: Run Zed gpui bump check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REV: ${{ inputs.target_rev }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$TARGET_REV" ]]; then
+            args+=(--target-rev "$TARGET_REV")
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 -I scripts/zed_bump.py "${args[@]}"

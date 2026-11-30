@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; background: #0d0e11; }
+  body {
+    position: relative;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+    color: #f2f3f5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .lattice {
+    position: absolute;
+    right: -60px;
+    top: -40px;
+    width: 700px;
+    height: 700px;
+    opacity: 0.34;
+  }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #0d0e11 0, #0d0e11 45%, rgba(13, 14, 17, 0) 70%);
+  }
+  .brand {
+    position: absolute;
+    left: 72px;
+    top: 64px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .brand img { width: 52px; height: 52px; }
+  h1 {
+    position: absolute;
+    left: 70px;
+    bottom: 138px;
+    width: 680px;
+    font-size: 92px;
+    line-height: 1.02;
+    font-weight: 500;
+    letter-spacing: -0.035em;
+  }
+  .foot {
+    position: absolute;
+    left: 72px;
+    bottom: 66px;
+    font-size: 26px;
+    color: #a4a8b0;
+    letter-spacing: -0.005em;
+  }
+</style>
+<svg class="lattice" viewBox="0 0 320 320" fill="none" stroke="#dbe2ec" stroke-width="2.2">
+  <polygon points="160,20 282,90 282,230 160,300 38,230 38,90" />
+  <polygon points="160,64 244,112 244,208 160,256 76,208 76,112" stroke-opacity="0.72" />
+  <polygon points="160,108 206,134 206,186 160,212 114,186 114,134" stroke-opacity="0.46" />
+  <circle cx="160" cy="20" r="5" fill="#dbe2ec" />
+  <circle cx="282" cy="90" r="5" fill="#dbe2ec" />
+  <circle cx="282" cy="230" r="5" fill="#dbe2ec" />
+  <circle cx="160" cy="300" r="5" fill="#dbe2ec" />
+  <circle cx="38" cy="230" r="5" fill="#dbe2ec" />
+  <circle cx="38" cy="90" r="5" fill="#dbe2ec" />
+</svg>
+<div class="shade"></div>
+<div class="brand"><img src="/public/mark.svg" alt="" />Stanene</div>
+<h1>Zero-resistance macOS browsing</h1>
+<p class="foot">stanene.comonad.co.uk</p>
+</html>

@@ -1,0 +1,66 @@
+---
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content="https://stanene.comonad.co.uk/og.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        background: #0d0e11;
+        color: #f2f3f5;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        line-height: 1.6;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 4rem 1.5rem;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin-bottom: 2.5rem;
+      }
+      header img { width: 32px; height: 32px; }
+      a { color: #b8d2ff; }
+      footer {
+        margin-top: 4rem;
+        padding-top: 1.5rem;
+        border-top: 1px solid #24262c;
+        color: #9ca2ad;
+        font-size: 0.9rem;
+        display: flex;
+        gap: 1.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/mark.svg" alt="Stanene mark" />
+        <strong>Stanene Browser</strong>
+      </header>
+      <slot />
+      <footer>
+        <a href="https://github.com/vahaah/stanene">Source (GPL-3.0)</a>
+        <a href="/privacy">Privacy</a>
+      </footer>
+    </main>
+  </body>
+</html>

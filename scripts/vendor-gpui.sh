@@ -19,8 +19,8 @@
 # browser window (the command bar) came out too low over a fullscreen one.
 set -euo pipefail
 
-ZED_REV=ef075910c99ce2c8fd07da4174e7c3bb71513f35
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ZED_REV="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["zed_rev"])' "$ROOT/pins.json")"
 DEST="$ROOT/vendor/zed"
 
 if [[ -d "$DEST" ]]; then
@@ -31,7 +31,7 @@ fi
 mkdir -p "$ROOT/vendor"
 git clone --filter=blob:none --no-checkout https://github.com/zed-industries/zed "$DEST"
 git -C "$DEST" checkout --quiet "$ZED_REV"
-git -C "$DEST" apply "$ROOT/patches/gpui-bgra-surfaces.patch"
-git -C "$DEST" apply "$ROOT/patches/gpui-ztracing-stub.patch"
-git -C "$DEST" apply "$ROOT/patches/gpui-bare-popups.patch"
+git -C "$DEST" apply --3way "$ROOT/patches/gpui-bgra-surfaces.patch"
+git -C "$DEST" apply --3way "$ROOT/patches/gpui-ztracing-stub.patch"
+git -C "$DEST" apply --3way "$ROOT/patches/gpui-bare-popups.patch"
 echo "vendor/zed ready at $ZED_REV with the gpui patches applied"

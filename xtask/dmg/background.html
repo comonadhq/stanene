@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 660px; height: 400px; overflow: hidden; background: #0d0e11; }
+  body {
+    position: relative;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+    color: #f2f3f5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .lattice {
+    position: absolute;
+    right: -40px;
+    top: 30px;
+    width: 340px;
+    height: 340px;
+    opacity: 0.14;
+  }
+  .brand {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 34px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .brand img { width: 32px; height: 32px; }
+  .arrow {
+    position: absolute;
+    left: 270px;
+    top: 180px;
+    width: 120px;
+    height: 40px;
+  }
+  .plate {
+    position: absolute;
+    top: 259px;
+    height: 22px;
+    border-radius: 11px;
+    background: #e9ebee;
+  }
+  .plate.app { left: 110px; width: 140px; }
+  .plate.folder { left: 428px; width: 104px; }
+  .say {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 40px;
+    text-align: center;
+    font-size: 14px;
+    color: #a4a8b0;
+    letter-spacing: -0.005em;
+  }
+</style>
+<svg class="lattice" viewBox="0 0 320 320" fill="none" stroke="#cfd5df" stroke-width="2">
+  <polygon points="160,24 278,92 278,228 160,296 42,228 42,92" />
+  <polygon points="160,68 240,114 240,206 160,252 80,206 80,114" stroke-opacity="0.7" />
+  <polygon points="160,112 202,136 202,184 160,208 118,184 118,136" stroke-opacity="0.45" />
+  <line x1="160" y1="24" x2="160" y2="112" stroke-opacity="0.5" />
+  <line x1="278" y1="228" x2="202" y2="184" stroke-opacity="0.5" />
+  <line x1="42" y1="228" x2="118" y2="184" stroke-opacity="0.5" />
+</svg>
+<div class="brand"><img src="/website/public/mark.svg" alt="" />Stanene Browser</div>
+<svg class="arrow" viewBox="0 0 120 40" fill="none" stroke="#f2f3f5" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M30 10l10 10l-10 10" opacity="0.22" />
+  <path d="M55 10l10 10l-10 10" opacity="0.5" />
+  <path d="M80 10l10 10l-10 10" opacity="0.95" />
+</svg>
+<div class="plate app"></div>
+<div class="plate folder"></div>
+<p class="say">Drag Stanene Browser to Applications</p>
+</html>

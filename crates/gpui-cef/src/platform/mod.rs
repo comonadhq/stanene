@@ -4,11 +4,7 @@
 #[path = "cef/mod.rs"]
 mod imp;
 
-#[cfg(target_os = "windows")]
-#[path = "wry/mod.rs"]
-mod imp;
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(target_os = "macos"))]
 #[path = "unsupported.rs"]
 mod imp;
 

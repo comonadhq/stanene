@@ -321,6 +321,8 @@ class Inputs(unittest.TestCase):
     def test_the_cef_major_comes_from_the_lockfile(self):
         lock = 'name = "cef"\nversion = "156.3.0+156.0.15"\n'
         self.assertEqual(smoke.cargo_cef_major(lock), 156)
+        skewed = 'name = "cef"\nversion = "148.0.0+147.0.10"\n'
+        self.assertEqual(smoke.cargo_cef_major(skewed), 147)
         self.assertEqual(smoke.cargo_cef_major('name = "other"\n'), None)
 
     def test_only_web_pages_count_as_pages(self):
@@ -553,9 +555,23 @@ class Sources(unittest.TestCase):
         return (smoke.ROOT / path).read_text()
 
     def test_every_command_a_check_runs_is_in_the_table(self):
+        brand = self.source("app/src/brand.rs")
+        short_name = re.search(r'macro_rules!\s+short_name\s*\{\s*\(\)\s*=>\s*\{\s*"([^"]+)"', brand).group(1)
         table = self.source("app/src/actions.rs").split("commands![", 1)[1]
         table = table.split("];", 1)[0]
         names = set(re.findall(r'\(\s*"([^"]+)",\s*"[^"]*",', table))
+        for expr in re.findall(r'\(\s*concat!\((.*?)\),\s*"[^"]*",', table, re.DOTALL):
+            parts = []
+            for token in expr.split(","):
+                t = token.strip()
+                if not t:
+                    continue
+                if t == "crate::brand::short_name!()":
+                    parts.append(short_name)
+                elif t.startswith('"') and t.endswith('"'):
+                    parts.append(t[1:-1])
+            if parts:
+                names.add("".join(parts))
         used = set(re.findall(r'\.command\("([^"]+)"\)', self.script))
         used |= set(re.findall(r'\.stanene_page\("([^"]+)",', self.script))
         self.assertGreater(len(used), 10)
@@ -732,7 +748,7 @@ class CodecPackaging(unittest.TestCase):
         )
 
     def test_the_result_has_the_layout_cef_dll_sys_reads(self):
-        version = re.search(r"^CEF_VERSION=(.+)$", self.script.read_text(), re.M).group(1)
+        version = json.loads((smoke.ROOT / "pins.json").read_text())["cef_version"]
         name = f"cef_binary_{version}+gabc+chromium-1_macosarm64_minimal"
         with tempfile.TemporaryDirectory() as out:
             result = self.package(name, out)

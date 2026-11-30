@@ -1,0 +1,8 @@
+{
+  "cef_crate": "158.0.0+158.0.6",
+  "cef_version": "158.0.6",
+  "cef_branch": "8127",
+  "cef_commit": "23f1736e2d5e65155607a588e09ab3efd254dd38",
+  "chromium_version": "158.0.8127.89",
+  "zed_rev": "ef075910c99ce2c8fd07da4174e7c3bb71513f35"
+}
