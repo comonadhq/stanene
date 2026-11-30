@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "gpui-cef"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "cef",
  "core-foundation 0.10.0",
@@ -5288,7 +5288,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stanene-agent"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "libc",
  "serde_json",
@@ -5296,7 +5296,7 @@ dependencies = [
 
 [[package]]
 name = "stanene-browser"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -7031,7 +7031,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
