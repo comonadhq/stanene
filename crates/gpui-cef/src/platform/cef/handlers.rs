@@ -102,7 +102,12 @@ wrap_app! {
             // not take. This comes after everything above that switches a
             // feature off, and adds to what they asked for.
             if browser_process {
-                super::devtools_pipe::disable_feature(command_line, "MacAppCodeSignClone");
+                // Alloy tabs lack Chrome's BrowserWindowInterface and embedded-prompt
+                // variants; disabling PEPC features prevents double-Accept SIGTRAP.
+                super::devtools_pipe::disable_features(
+                    command_line,
+                    super::devtools_pipe::ALLOY_DISABLED_FEATURES,
+                );
 
                 // A site that asks for a name and password over HTTP: without
                 // this switch Chromium answers with Chrome's own sign-in
@@ -111,20 +116,6 @@ wrap_app! {
                 // (ERR_INVALID_AUTH_CREDENTIALS). With it CEF asks
                 // `RequestHandler::get_auth_credentials`, where ours is.
                 command_line.append_switch(Some(&"disable-chrome-login-prompt".into()));
-
-                // From Chromium 158 a page may only go full screen while its
-                // view has the keyboard focus. Here the window keeps it and
-                // hands the keys on, so the page's view never has it and
-                // every request was refused ("not granted"). Going full
-                // screen is the application's to do in any case (see
-                // `on_fullscreen_mode_change`), and it names the site.
-                super::devtools_pipe::disable_feature(
-                    command_line,
-                    "SuppressFullscreenFromUnfocusedView",
-                );
-
-                // FedCM UI expects a Chrome BrowserWindowInterface; Alloy tabs lack one and crash.
-                super::devtools_pipe::disable_feature(command_line, "FedCm");
             }
             if let Some(port) = self.config.remote_debugging_port {
                 command_line.append_switch_with_value(
