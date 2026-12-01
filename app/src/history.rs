@@ -386,9 +386,11 @@ impl History {
             &format!("window.__embedderForget?.({address})"),
             cx,
         );
-        let url = url.to_string();
-        cx.background_spawn(async move { crate::browser_import::history::forget_url(&url) })
-            .detach();
+        let (profile, url) = (profile.to_string(), url.to_string());
+        cx.background_spawn(
+            async move { crate::browser_import::history::forget_url(&profile, &url) },
+        )
+        .detach();
         cx.notify();
     }
 
