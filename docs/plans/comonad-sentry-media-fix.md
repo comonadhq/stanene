@@ -57,7 +57,7 @@ Done when. Zero retired `shocking-energy` IDs remain outside `docs/plans/`, Allo
 | D5 | tech | Point `scripts/upload-dsyms-sentry.sh` at `comonad` and `"$DIR/dSYMs"`, validate `uuids.txt` with `--require-all`, add stubbed tests, and lint in CI | Scanning `"$DIR"` without empty-dir guards, tests, or `shellcheck` | two-way | user R1 | plan |
 | D6 | tech | Print `scripts/upload-dsyms-sentry.sh` in `xtask/src/releases.rs` (preserving `STANENE_RELEASES_DIR` when custom) and document it in `docs/release.md` | Relying on manual memory after `xtask publish` | two-way | user R1 | plan |
 | D7 | rule | Index ADR `0006` in `docs/adr/README.md`, amend ADR `0006` for `comonad`, and update stale PostHog crash copy in app, docs, and website | Leaving contradictory PostHog crash copy in app, docs, and site | two-way | user R1 | plan |
-| D8 | tech | Default `SENTRY_URL` in `scripts/upload-dsyms-sentry.sh` to `https://de.sentry.io` via top-level `--url` so both org and user tokens target EU Sentry | Leaving `SENTRY_URL` unset and failing legacy user tokens on EU | two-way | user R2 | plan |
+| D8 | tech | Pass top-level `--url https://de.sentry.io` in `scripts/upload-dsyms-sentry.sh` for personal tokens, omit `--url` for `sntrys_` org tokens (which embed their URL in `sentry-cli 2.31.0`), and honor explicit `SENTRY_URL` | Unconditionally passing `--url` and tripping `sentry-cli` URL-conflict errors on `sntrys_` org tokens | two-way | user R2 | plan |
 | D9 | tech | Build `0.1.7` with stock CEF (`--allow-stock-cef`), matching `0.1.6/release.json` (`cef_build: null`) because no local codec CEF build exists | Blocking `0.1.7` on a 3-hour local codec CEF build | two-way | user R2 | plan |
 | D10 | rule | Keep the deferred `watch_calls` and `share.rs` borrow cleanup in `astack plan draft` and file a GitHub issue only on owner request | Auto-creating tracker issues when `tracker: none` | two-way | user R2 | plan |
 | D11 | rule | Update extra stale telemetry lines in `AGENTS.md:11`, `xtask/src/bundle.rs:68`, and `docs/release.md:436` (`Telemetry: off`) in Step 3 | Leaving known stale telemetry lines beside changed docs | two-way | user R2 | plan |
@@ -73,7 +73,7 @@ agg  BrowserLaunchConfig @ crates/gpui-cef/src/platform/cef/handlers.rs: Feature
 agg  TelemetryConfig @ xtask/src/telemetry.rs: PublicKeys, Validate -> BuildEnvReady
 inv  I1 BrowserLaunchConfig: Alloy command line preserves CEF disable-features and disables MacAppCodeSignClone, SuppressFullscreenFromUnfocusedView, FedCm, UserMediaElement, UserMediaElementLegacy, GeolocationElement, and WebAppInstallation
 inv  I2 TelemetryConfig: xtask/telemetry.json holds public comonad EU Sentry DSN and team 2NXKTJVY86 with zero secret credentials and zero retired shocking-energy IDs or keys
-cap  CommandLine [env] @ crates/gpui-cef/src/platform/cef/devtools_pipe.rs: disable_feature(write)
+cap  CommandLine [env] @ crates/gpui-cef/src/platform/cef/devtools_pipe.rs: disable_features(write)
 cap  TelemetryJson [fs-read] @ xtask/src/telemetry.rs: load(read)
 cap  DsymUpload [spawn, network] @ scripts/upload-dsyms-sentry.sh: upload(write)
 step merge_features : FeatureList -> FeatureList
@@ -81,7 +81,7 @@ step validate_telemetry : PublicKeys -> Eff<never, TelemetryError, BuildEnvReady
 flow configure_alloy = merge_features
 flow prepare_release = validate_telemetry
 law  L1 I1 merge_features is idempotent, preserves AperitifHelpers and existing Alloy flags, and includes all four embedded permission element flags   check: prop alloy-disabled-features
-law  L2 I2 validate_telemetry requires non-empty comonad EU DSN on ingest.de.sentry.io and rejects secret DSNs, wrong team, or retired IDs   check: prop comonad-telemetry-validation
+law  L2 I2 validate_telemetry rejects secret DSNs and missing team_id while checked-in config tests require comonad EU DSN on ingest.de.sentry.io and team parity   check: prop comonad-telemetry-validation
 rung R2
 ```
 
@@ -95,7 +95,7 @@ Exit.
 - Given Alloy command-line setup, when switches apply once or twice, then `--disable-features` keeps `AperitifHelpers`, existing Alloy flags, and all 4 PEPC flags idempotently. [criterion:MEDIA-1] [criterion:MEDIA-2]
 - Given a secure-context CDP tab, when checking embedded permission APIs, then `<usermedia>`, `<geolocation>`, and `<permission>` are `HTMLUnknownElement` and `'install' in navigator` is `false`. [criterion:MEDIA-3]
 - Given files outside `docs/plans/`, when checking Sentry config, then 0 retired `shocking-energy` IDs exist and `telemetry.rs` enforces EU `comonad` DSN and team parity. [criterion:SENTRY-1] [criterion:SENTRY-2]
-- Given `upload-dsyms-sentry.sh`, when stubbed `sentry-cli` runs, then uploads target `$DIR/dSYMs` with `--url`, `--id`, and `--require-all`, failing on empty `dSYMs/`. [criterion:DSYM-1] [criterion:DSYM-2]
+- Given `upload-dsyms-sentry.sh`, when stubbed `sentry-cli` runs, then uploads target `$DIR/dSYMs` with `--id`, `--require-all`, and EU `--url` for personal tokens or explicit `SENTRY_URL`, failing on empty `dSYMs/`. [criterion:DSYM-1] [criterion:DSYM-2]
 - Given `xtask/src/releases.rs`, when formatting default and custom `version_dir` output, then feed stays last and custom `STANENE_RELEASES_DIR` prefixes the upload command. [criterion:DSYM-3]
 - Given `Cargo.toml`, docs, and `website/`, when all gates run, then version is `0.1.7`, ADR `0006` is indexed and amended, and checks pass. [criterion:REL-1]
 Proof. `python3 -I scripts/name_gate.py && python3 -I scripts/check_pins.py && python3 -I -m unittest discover -s scripts -p 'test_*.py' && shellcheck -x scripts/upload-dsyms-sentry.sh && cargo fmt --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && RUSTDOCFLAGS='-D warnings' cargo doc -p gpui-cef --no-deps --locked && gitleaks git --redact --config .gitleaks.toml && npm --prefix website run check && npm --prefix website run build`
