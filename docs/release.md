@@ -422,24 +422,14 @@ Sparkle's documentation on key rotation before relying on it.
 
 ## Official keys
 
-`xtask/telemetry.json` (the PostHog project key that usage counts and crash
-reports go to) and `xtask/updates.json` (the feed and the EdDSA public key) each
-name a `team_id`, the Apple team whose releases they are for: `2NXKTJVY86` for
-the official ones. xtask compiles them into a release only when it is signed and
-the signing identity's team is that one. The team is the bracketed part at the end
-of `STANENE_SIGN_IDENTITY`; for an identity given as a SHA-1 it is the name
-`security find-identity -v -p codesigning` lists for that hash. Any other
-signature, or one whose team cannot be read, gets a build without usage counts,
-crash reports or the updater, and the build prints which and why:
+`xtask/telemetry.json` (the EU PostHog project key for usage counts and the EU Sentry DSN for crash reports) and `xtask/updates.json` (the feed and the EdDSA public key) each name a `team_id`, the Apple team whose releases they are for: `2NXKTJVY86` for the official ones. xtask compiles them into a release only when it is signed and the signing identity's team is that one. The team is the bracketed part at the end of `STANENE_SIGN_IDENTITY`; for an identity given as a SHA-1 it is the name `security find-identity -v -p codesigning` lists for that hash. Any other signature, or one whose team cannot be read, gets a build without usage counts, crash reports or the updater, and the build prints which and why:
 
 ```text
-Usage counts: off, this release is signed by team ABCDE12345, and it is for team 2NXKTJVY86's
+Telemetry: off, this release is signed by team ABCDE12345, and it is for team 2NXKTJVY86's
 Updates: off, this release is signed by team ABCDE12345, and it is for team 2NXKTJVY86's
 ```
 
-So a fork that signs with its own Developer ID neither reports into our PostHog
-project nor takes updates signed with our key. To ship its own, it puts its own
-key, feed and `team_id` in the two files.
+So a fork that signs with its own Developer ID neither reports into our PostHog or Sentry projects nor takes updates signed with our key. To ship its own, it puts its own key, DSN, feed and `team_id` in the two files.
 
 ## Third-party notices
 
@@ -455,12 +445,15 @@ it; a signed release fails without it. The About page opens both.
 
 ## Crash reports
 
-`scripts/symbolize-crash.sh <report.ips>` reads the UUID of the crashed binary
-from the report and looks it up in every `uuids.txt` in the releases folder, so
-a report from any published release gets function names without picking the
-build by hand. `xtask publish` refuses a dSYM whose UUIDs differ from the binary
-in the bundle. The dSYMs of 0.1.0 and 0.1.1 were kept this way; reading a real
-crash report with them has not been tried yet.
+After `xtask publish`, upload the archived release dSYMs to EU Sentry (`comonad / stanene-browser`) before publishing `appcast.xml` so opt-in crash reports symbolicate immediately:
+
+```sh
+SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh <version>
+```
+
+The upload script reads `<version>/dSYMs/` and enforces `--require-all` for every UUID listed in `<version>/uuids.txt`. Keep `SENTRY_AUTH_TOKEN` in your local shell only; never commit it to git or GitHub Actions.
+
+For emailed `.ips` reports, `scripts/symbolize-crash.sh <report.ips>` reads the UUID of the crashed binary from the report and looks it up in every `uuids.txt` in the releases folder, so a report from any published release gets function names without picking the build by hand. `xtask publish` refuses a dSYM whose UUIDs differ from the binary in the bundle.
 
 ## Bumping CEF
 

@@ -2346,6 +2346,35 @@ def check_float_video_own_handler(ctx):
     return f"asked with no activation ({asked[0].get('details')}), floated, and back on return"
 
 
+@check(
+    "embedded-permission-elements-disabled",
+    "Embedded permission elements are disabled",
+)
+def check_embedded_permission_elements_disabled(ctx):
+    page = ctx.page()
+    state = page.eval(
+        "(() => ({"
+        "secure: window.isSecureContext,"
+        "usermedia: document.createElement('usermedia') instanceof HTMLUnknownElement,"
+        "geolocation: document.createElement('geolocation') instanceof HTMLUnknownElement,"
+        "permission: document.createElement('permission') instanceof HTMLUnknownElement,"
+        "install: 'install' in navigator"
+        "}))()"
+    )
+    if not state.get("secure"):
+        raise Failed("test page is not a secure context")
+    exposed = [
+        name
+        for name in ("usermedia", "geolocation", "permission")
+        if not state.get(name)
+    ]
+    if state.get("install"):
+        exposed.append("navigator.install")
+    if exposed:
+        raise Failed(f"embedded permission APIs still exposed: {', '.join(exposed)}")
+    return "usermedia, geolocation, permission unknown; navigator.install absent"
+
+
 # After everything that needs a working window: an unanswered print dialog
 # keeps its page waiting, and the restart that follows clears it away.
 @check("print", "window.print() returns and leaves the app standing")

@@ -7,3 +7,4 @@
 | [0003](0003-the-browser-is-named-infon.md) | The browser is named Infon and uses the Comonad identifiers | Superseded by 0004 |
 | [0004](0004-the-browser-is-named-stanene.md) | The browser is named Stanene and uses the Comonad identifiers | Accepted |
 | [0005](0005-operations-crash-reports-and-safe-browsing.md) | Operations use opt-in mail crash reports, no Safe Browsing service, and Comonad mail | Accepted |
+| [0006](0006-opt-in-posthog-and-sentry.md) | Opt-in EU PostHog usage counts and opt-in EU Sentry crash reports | Accepted |

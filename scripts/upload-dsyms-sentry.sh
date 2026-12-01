@@ -31,15 +31,66 @@ fi
 
 RELEASES="${STANENE_RELEASES_DIR:-$HOME/Library/Application Support/Stanene Browser Releases}"
 DIR="$RELEASES/$version"
+DSYMS_DIR="$DIR/dSYMs"
+UUIDS_FILE="$DIR/uuids.txt"
 if [[ ! -d "$DIR" ]]; then
   echo "No release folder found at '$DIR'" >&2
   exit 1
 fi
+if [[ ! -d "$DSYMS_DIR" ]]; then
+  echo "No dSYMs folder found at '$DSYMS_DIR'" >&2
+  exit 1
+fi
 
-ORG="${SENTRY_ORG:-shocking-energy}"
+shopt -s nullglob
+dsym_bundles=("$DSYMS_DIR"/*.dSYM)
+shopt -u nullglob
+has_dsym_dir=0
+for bundle in ${dsym_bundles[@]+"${dsym_bundles[@]}"}; do
+  if [[ -d "$bundle" ]]; then
+    has_dsym_dir=1
+    break
+  fi
+done
+if [[ "$has_dsym_dir" -eq 0 ]]; then
+  echo "No .dSYM bundles found under '$DSYMS_DIR'" >&2
+  exit 1
+fi
+
+if [[ ! -f "$UUIDS_FILE" ]]; then
+  echo "No uuids.txt found at '$UUIDS_FILE'" >&2
+  exit 1
+fi
+
+id_args=()
+while IFS=$' \t\r' read -r uuid _rest || [[ -n "$uuid" ]]; do
+  [[ -z "$uuid" ]] && continue
+  if [[ ! "$uuid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
+    echo "Invalid UUID '$uuid' in '$UUIDS_FILE'" >&2
+    exit 1
+  fi
+  id_args+=(--id "$uuid")
+done < "$UUIDS_FILE"
+
+if [[ "${#id_args[@]}" -eq 0 ]]; then
+  echo "No debug UUIDs listed in '$UUIDS_FILE'" >&2
+  exit 1
+fi
+
+ORG="${SENTRY_ORG:-comonad}"
 PROJECT="${SENTRY_PROJECT:-stanene-browser}"
 
-exec sentry-cli debug-files upload \
+# Org tokens (`sntrys_`) embed their Sentry URL and fail if `--url` disagrees.
+url_args=()
+if [[ -n "${SENTRY_URL:-}" ]]; then
+  url_args=(--url "$SENTRY_URL")
+elif [[ "$SENTRY_AUTH_TOKEN" != sntrys_* ]]; then
+  url_args=(--url "https://de.sentry.io")
+fi
+
+exec sentry-cli ${url_args[@]+"${url_args[@]}"} debug-files upload \
   --org "$ORG" \
   --project "$PROJECT" \
-  "$DIR"
+  "${id_args[@]}" \
+  --require-all \
+  "$DSYMS_DIR"

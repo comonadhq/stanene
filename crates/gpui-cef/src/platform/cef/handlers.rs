@@ -32,6 +32,18 @@ pub(crate) struct AppConfig {
     pub(crate) plain_arguments: Option<Vec<String>>,
 }
 
+// Alloy tabs lack Chrome's BrowserWindowInterface and embedded-prompt
+// variants; disabling PEPC features prevents double-Accept SIGTRAP.
+const ALLOY_DISABLED_FEATURES: &[&str] = &[
+    "MacAppCodeSignClone",
+    "SuppressFullscreenFromUnfocusedView",
+    "FedCm",
+    "UserMediaElement",
+    "UserMediaElementLegacy",
+    "GeolocationElement",
+    "WebAppInstallation",
+];
+
 wrap_app! {
     pub(crate) struct GpuiCefApp {
         config: AppConfig,
@@ -102,7 +114,7 @@ wrap_app! {
             // not take. This comes after everything above that switches a
             // feature off, and adds to what they asked for.
             if browser_process {
-                super::devtools_pipe::disable_feature(command_line, "MacAppCodeSignClone");
+                super::devtools_pipe::disable_features(command_line, ALLOY_DISABLED_FEATURES);
 
                 // A site that asks for a name and password over HTTP: without
                 // this switch Chromium answers with Chrome's own sign-in
@@ -111,20 +123,6 @@ wrap_app! {
                 // (ERR_INVALID_AUTH_CREDENTIALS). With it CEF asks
                 // `RequestHandler::get_auth_credentials`, where ours is.
                 command_line.append_switch(Some(&"disable-chrome-login-prompt".into()));
-
-                // From Chromium 158 a page may only go full screen while its
-                // view has the keyboard focus. Here the window keeps it and
-                // hands the keys on, so the page's view never has it and
-                // every request was refused ("not granted"). Going full
-                // screen is the application's to do in any case (see
-                // `on_fullscreen_mode_change`), and it names the site.
-                super::devtools_pipe::disable_feature(
-                    command_line,
-                    "SuppressFullscreenFromUnfocusedView",
-                );
-
-                // FedCM UI expects a Chrome BrowserWindowInterface; Alloy tabs lack one and crash.
-                super::devtools_pipe::disable_feature(command_line, "FedCm");
             }
             if let Some(port) = self.config.remote_debugging_port {
                 command_line.append_switch_with_value(
@@ -1099,6 +1097,22 @@ mod tests {
         assert_eq!(
             cursor_style(CursorType::NORTHRESIZE),
             cursor_style(CursorType::SOUTHRESIZE)
+        );
+    }
+
+    #[test]
+    fn alloy_disabled_features_keep_cef_defaults_and_disable_pepc_idempotently() {
+        let once = super::super::devtools_pipe::with_features(
+            "AperitifHelpers,GlicActorUi",
+            ALLOY_DISABLED_FEATURES,
+        );
+        let expected = "AperitifHelpers,GlicActorUi,MacAppCodeSignClone,\
+            SuppressFullscreenFromUnfocusedView,FedCm,UserMediaElement,\
+            UserMediaElementLegacy,GeolocationElement,WebAppInstallation";
+        assert_eq!(once, expected);
+        assert_eq!(
+            super::super::devtools_pipe::with_features(&once, ALLOY_DISABLED_FEATURES),
+            expected
         );
     }
 }

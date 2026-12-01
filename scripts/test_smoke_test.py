@@ -540,6 +540,7 @@ class Order(unittest.TestCase):
         self.before("private-window", "session-restore")
         # A print dialog nobody answers is cleared by the restart after it.
         self.before("dialog-prompt", "print")
+        self.before("embedded-permission-elements-disabled", "print")
         self.assertEqual(self.ids.index("print") + 1, self.ids.index("crash-restore"))
 
     def test_none_of_the_new_checks_is_expected_to_fail(self):

@@ -2,6 +2,7 @@
 
 Status: Accepted
 Date: 2026-11-30
+Amended: 2026-12-01 (switched EU Sentry project in D2 to `comonad / stanene-browser`)
 Supersedes: none
 Amends: 0005 (D1)
 
@@ -21,10 +22,10 @@ The PostHog EU project discards client IP addresses (`anonymize_ips: true`), dis
 
 ### D2. Opt-in crash reports go to EU Sentry through `ureq`
 
-Signed releases built for Team `2NXKTJVY86` embed the public Sentry EU client DSN (`https://<public_key>@o4507974467452928.ingest.de.sentry.io/4512522142941264`) from `xtask/telemetry.json`.
+Signed releases built for Team `2NXKTJVY86` embed the public Sentry EU client DSN (`https://<public_key>@o4512322505080832.ingest.de.sentry.io/4512525621788752`, org `comonad`, project `stanene-browser`) from `xtask/telemetry.json`.
 `app/src/sentry.rs` sends a Sentry envelope through `ureq` only when the user clicks `Send` on the next-launch recovery card, with no native C++ Crashpad dependency.
 Rust panic reports carry scrubbed location, fixed panic cause category, and frames without raw panic messages; macOS `.ips` reports carry exception metadata, scrubbed frames, and Mach-O `debug_meta.images` (UUID, base address, size, image basename) for server-side symbolication.
-The Sentry project enables server-side IP scrubbing (`scrubIPAddresses: true`) and default data scrubbing (`dataScrubber: true`).
+The Sentry project enables server-side IP scrubbing (`scrubIPAddresses: true`) and default data scrubbing (`dataScrubber: true`, `dataScrubberDefaults: true`).
 If Sentry delivery fails, or in unconfigured/dev/fork builds, the recovery card falls back to email compose (`hello@comonad.co.uk`).
 
 ### D3. Zero repository secrets and local-only dSYM upload

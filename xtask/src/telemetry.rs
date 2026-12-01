@@ -205,9 +205,19 @@ mod tests {
 
     #[test]
     fn the_checked_in_config_is_usable() {
-        let updates = crate::updates::configured().unwrap();
-        if let Some(config) = configured().unwrap() {
-            assert_eq!(config.team_id, updates.unwrap().team_id());
-        }
+        let updates = crate::updates::configured().unwrap().unwrap();
+        let config = configured()
+            .unwrap()
+            .expect("xtask/telemetry.json must be configured");
+        assert_eq!(config.team_id, updates.team_id());
+        assert_eq!(config.team_id, "2NXKTJVY86");
+        let dsn = config
+            .sentry_dsn
+            .as_deref()
+            .expect("xtask/telemetry.json must include a Sentry DSN");
+        assert!(
+            dsn.ends_with("@o4512322505080832.ingest.de.sentry.io/4512525621788752"),
+            "checked-in sentry_dsn must target EU comonad / stanene-browser, got {dsn}"
+        );
     }
 }
