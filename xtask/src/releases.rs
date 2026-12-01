@@ -28,6 +28,10 @@ pub const RELEASES_VAR: &str = "STANENE_RELEASES_DIR";
 pub const RECORD: &str = "release.json";
 pub const UPDATES: &str = "updates";
 
+fn default_releases_suffix() -> PathBuf {
+    Path::new("Library/Application Support").join(format!("{APP_NAME} Releases"))
+}
+
 /// Where releases are kept: `STANENE_RELEASES_DIR`, or a folder next to the
 /// profile's in Application Support. Never under the target directory.
 pub fn releases_dir(
@@ -37,12 +41,9 @@ pub fn releases_dir(
 ) -> anyhow::Result<PathBuf> {
     let dir = match configured {
         Some(dir) => PathBuf::from(dir),
-        None => {
-            let support = home
-                .context("HOME is not set; set STANENE_RELEASES_DIR")?
-                .join("Library/Application Support");
-            support.join(format!("{APP_NAME} Releases"))
-        }
+        None => home
+            .context("HOME is not set; set STANENE_RELEASES_DIR")?
+            .join(default_releases_suffix()),
     };
     if !dir.is_absolute() {
         bail!(
@@ -383,8 +384,7 @@ fn shell_quote(value: &str) -> String {
 }
 
 fn dsym_upload_command(version_dir: &Path, version: &str) -> String {
-    let default_suffix =
-        Path::new("Library/Application Support").join(format!("{APP_NAME} Releases"));
+    let default_suffix = default_releases_suffix();
     let prefix = version_dir
         .parent()
         .filter(|parent| !parent.ends_with(&default_suffix))
@@ -668,18 +668,16 @@ mod tests {
     #[test]
     fn dsym_upload_command_omits_default_dir_and_quotes_custom_paths_with_spaces() {
         let archives = vec!["A 0.1.7.zip".to_string()];
-        let default_dir =
-            Path::new("/Users/me/Library/Application Support/Stanene Browser Releases/0.1.7");
+        let default_releases = Path::new("/Users/me").join(default_releases_suffix());
+        let default_dir = default_releases.join("0.1.7");
+        let default_dmg = default_dir.join("A 0.1.7.dmg");
+        let default_updates = default_releases.join(UPDATES);
         let default_text = instructions(&Published {
-            dmg: Path::new(
-                "/Users/me/Library/Application Support/Stanene Browser Releases/0.1.7/A 0.1.7.dmg",
-            ),
-            updates: Path::new(
-                "/Users/me/Library/Application Support/Stanene Browser Releases/updates",
-            ),
+            dmg: &default_dmg,
+            updates: &default_updates,
             archives: &archives,
             feed_url: "https://u.example/app/appcast.xml",
-            version_dir: default_dir,
+            version_dir: &default_dir,
         });
         assert!(
             default_text
