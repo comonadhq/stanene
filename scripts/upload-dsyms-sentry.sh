@@ -45,14 +45,13 @@ fi
 shopt -s nullglob
 dsym_bundles=("$DSYMS_DIR"/*.dSYM)
 shopt -u nullglob
-has_dsym_dir=0
+dsym_dirs=()
 for bundle in ${dsym_bundles[@]+"${dsym_bundles[@]}"}; do
   if [[ -d "$bundle" ]]; then
-    has_dsym_dir=1
-    break
+    dsym_dirs+=("$bundle")
   fi
 done
-if [[ "$has_dsym_dir" -eq 0 ]]; then
+if [[ "${#dsym_dirs[@]}" -eq 0 ]]; then
   echo "No .dSYM bundles found under '$DSYMS_DIR'" >&2
   exit 1
 fi
@@ -62,6 +61,7 @@ if [[ ! -f "$UUIDS_FILE" ]]; then
   exit 1
 fi
 
+uuids=()
 id_args=()
 while IFS=$' \t\r' read -r uuid _rest || [[ -n "$uuid" ]]; do
   [[ -z "$uuid" ]] && continue
@@ -69,12 +69,25 @@ while IFS=$' \t\r' read -r uuid _rest || [[ -n "$uuid" ]]; do
     echo "Invalid UUID '$uuid' in '$UUIDS_FILE'" >&2
     exit 1
   fi
+  uuids+=("$uuid")
   id_args+=(--id "$uuid")
 done < "$UUIDS_FILE"
 
 if [[ "${#id_args[@]}" -eq 0 ]]; then
   echo "No debug UUIDs listed in '$UUIDS_FILE'" >&2
   exit 1
+fi
+
+# sentry-cli 2.x --require-all false-fails on Mach-O dSYM debug companions.
+if command -v dwarfdump >/dev/null 2>&1; then
+  found_uuids="$(dwarfdump --uuid "${dsym_dirs[@]}" | tr '[:lower:]' '[:upper:]')"
+  for uuid in "${uuids[@]}"; do
+    upper_uuid="$(printf '%s' "$uuid" | tr '[:lower:]' '[:upper:]')"
+    if [[ "$found_uuids" != *"UUID: $upper_uuid "* ]]; then
+      echo "Missing dSYM for UUID '$uuid' under '$DSYMS_DIR'" >&2
+      exit 1
+    fi
+  done
 fi
 
 ORG="${SENTRY_ORG:-comonad}"
@@ -92,5 +105,4 @@ exec sentry-cli ${url_args[@]+"${url_args[@]}"} debug-files upload \
   --org "$ORG" \
   --project "$PROJECT" \
   "${id_args[@]}" \
-  --require-all \
   "$DSYMS_DIR"

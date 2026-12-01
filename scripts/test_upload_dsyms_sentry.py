@@ -28,6 +28,17 @@ def _write_stub_sentry_cli(bin_dir: pathlib.Path, capture_file: pathlib.Path) ->
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def _write_stub_dwarfdump(bin_dir: pathlib.Path, uuids: tuple[str, ...]) -> None:
+    stub = bin_dir / "dwarfdump"
+    lines = "\n".join(f"UUID: {u} (arm64) /stub/{u}" for u in uuids)
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        f"print({lines!r})\n",
+        encoding="utf-8",
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
 def _write_release_dir(
     releases_dir: pathlib.Path,
     version: str = "0.1.7",
@@ -60,6 +71,7 @@ class UploadDsymsSentryTests(unittest.TestCase):
         self.bin_dir.mkdir()
         self.capture = root / "argv.json"
         _write_stub_sentry_cli(self.bin_dir, self.capture)
+        _write_stub_dwarfdump(self.bin_dir, UUIDS)
         self.releases = root / "releases"
 
     def _run(self, version: str, extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -99,7 +111,6 @@ class UploadDsymsSentryTests(unittest.TestCase):
                 UUIDS[1],
                 "--id",
                 UUIDS[2],
-                "--require-all",
                 str(version_dir / "dSYMs"),
             ],
         )
@@ -110,11 +121,12 @@ class UploadDsymsSentryTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         argv = json.loads(self.capture.read_text(encoding="utf-8"))
         self.assertNotIn("--url", argv)
+        self.assertNotIn("--require-all", argv)
         self.assertEqual(
             argv[:6],
             ["debug-files", "upload", "--org", "comonad", "--project", "stanene-browser"],
         )
-        self.assertEqual(argv[-2:], ["--require-all", str(version_dir / "dSYMs")])
+        self.assertEqual(argv[-1], str(version_dir / "dSYMs"))
 
         self.capture.unlink()
         proc_override = self._run(
@@ -127,6 +139,14 @@ class UploadDsymsSentryTests(unittest.TestCase):
         self.assertEqual(proc_override.returncode, 0, proc_override.stderr)
         argv_override = json.loads(self.capture.read_text(encoding="utf-8"))
         self.assertEqual(argv_override[:3], ["--url", "https://custom.sentry.example", "debug-files"])
+
+    def test_rejects_uuid_missing_from_dsym_bundles(self):
+        _write_release_dir(self.releases)
+        _write_stub_dwarfdump(self.bin_dir, UUIDS[:2])
+        proc = self._run("0.1.7", {"SENTRY_AUTH_TOKEN": "sntryu_test"})
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(f"Missing dSYM for UUID '{UUIDS[2]}'", proc.stderr)
+        self.assertFalse(self.capture.exists())
 
     def test_rejects_missing_auth_token(self):
         _write_release_dir(self.releases)

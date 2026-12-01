@@ -34,7 +34,7 @@ To upload archived release dSYMs to Sentry after a local `xtask publish` (before
 SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh <version>
 ```
 
-The script targets `comonad / stanene-browser`, verifies `.dSYM` bundles under `<version>/dSYMs/` against every UUID in `uuids.txt` (`--require-all`), and defaults personal tokens to `https://de.sentry.io` while letting `sntrys_` org tokens use their embedded URL (overridable via `SENTRY_URL`).
+The script targets `comonad / stanene-browser`, verifies every UUID in `uuids.txt` against `.dSYM` bundles under `<version>/dSYMs/` via `dwarfdump --uuid`, and defaults personal tokens to `https://de.sentry.io` while letting `sntrys_` org tokens use their embedded URL (overridable via `SENTRY_URL`).
 Keep `SENTRY_AUTH_TOKEN` in your local shell only; never commit it to git or GitHub Actions.
 
 To symbolize an emailed macOS `.ips` crash report locally:

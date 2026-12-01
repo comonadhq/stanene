@@ -451,7 +451,7 @@ After `xtask publish`, upload the archived release dSYMs to EU Sentry (`comonad 
 SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh <version>
 ```
 
-The upload script reads `<version>/dSYMs/` and enforces `--require-all` for every UUID listed in `<version>/uuids.txt`. Keep `SENTRY_AUTH_TOKEN` in your local shell only; never commit it to git or GitHub Actions.
+The upload script reads `<version>/dSYMs/`, verifies every UUID listed in `<version>/uuids.txt` against `dwarfdump --uuid`, and uploads all matching dSYMs. Keep `SENTRY_AUTH_TOKEN` in your local shell only; never commit it to git or GitHub Actions.
 
 For emailed `.ips` reports, `scripts/symbolize-crash.sh <report.ips>` reads the UUID of the crashed binary from the report and looks it up in every `uuids.txt` in the releases folder, so a report from any published release gets function names without picking the build by hand. `xtask publish` refuses a dSYM whose UUIDs differ from the binary in the bundle.
 
