@@ -370,10 +370,39 @@ pub struct Published<'a> {
     pub version_dir: &'a Path,
 }
 
+fn shell_quote(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/_-.:+@".contains(&byte))
+    {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+fn dsym_upload_command(version_dir: &Path, version: &str) -> String {
+    let default_suffix =
+        Path::new("Library/Application Support").join(format!("{APP_NAME} Releases"));
+    let prefix = version_dir
+        .parent()
+        .filter(|parent| !parent.ends_with(&default_suffix))
+        .map(|parent| {
+            format!(
+                "{RELEASES_VAR}={} ",
+                shell_quote(&parent.display().to_string())
+            )
+        })
+        .unwrap_or_default();
+    format!("{prefix}SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh {version}")
+}
+
 /// What to upload and where, the feed last: a feed that points at files not
 /// there yet would offer users an update that fails.
 pub fn instructions(published: &Published) -> String {
     let feed_name = feed_file(published.feed_url);
+    let version = published.version_dir.file_name().and_then(|v| v.to_str());
     let mut text = String::from("\nNothing has been uploaded. Upload these, in this order:\n\n");
     text += "1. The disk image, to wherever the download link on the website points:\n";
     text += &format!("     {}\n\n", published.dmg.display());
@@ -384,9 +413,19 @@ pub fn instructions(published: &Published) -> String {
     for name in published.archives {
         text += &format!("     {}\n", published.updates.join(name).display());
     }
-    text += &format!("\n3. Last, the feed, to {}\n", published.feed_url);
+    let feed_step = if let Some(version) = version {
+        text += "\n3. The debug symbols, to Sentry:\n";
+        text += &format!(
+            "     {}\n",
+            dsym_upload_command(published.version_dir, version)
+        );
+        4
+    } else {
+        3
+    };
+    text += &format!("\n{feed_step}. Last, the feed, to {}\n", published.feed_url);
     text += &format!("     {}\n\n", published.updates.join(feed_name).display());
-    if let Some(version) = published.version_dir.file_name().and_then(|v| v.to_str()) {
+    if let Some(version) = version {
         text += &format!(
             "GPL-3.0 source archive: {}\n\n",
             source_archive_url(version)
@@ -613,10 +652,58 @@ mod tests {
                 .unwrap_or_else(|| panic!("{needle} is not in {text}"))
         };
         assert!(at("A 0.1.2.dmg") < at("/r/updates/A 0.1.2.zip"));
-        assert!(at("A0.1.2-0.1.1.delta") < at("/r/updates/appcast.xml"));
+        assert!(at("A0.1.2-0.1.1.delta") < at("scripts/upload-dsyms-sentry.sh 0.1.2"));
+        assert!(at("scripts/upload-dsyms-sentry.sh 0.1.2") < at("/r/updates/appcast.xml"));
         assert!(at("https://u.example/app/\n") < at("/r/updates/A 0.1.2.zip"));
+        assert!(
+            text.contains(
+                "STANENE_RELEASES_DIR=/r SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh 0.1.2"
+            ),
+            "{text}"
+        );
         assert!(text.contains("Nothing has been uploaded"));
         assert!(text.contains("Keep /r "), "{text}");
+    }
+
+    #[test]
+    fn dsym_upload_command_omits_default_dir_and_quotes_custom_paths_with_spaces() {
+        let archives = vec!["A 0.1.7.zip".to_string()];
+        let default_dir =
+            Path::new("/Users/me/Library/Application Support/Stanene Browser Releases/0.1.7");
+        let default_text = instructions(&Published {
+            dmg: Path::new(
+                "/Users/me/Library/Application Support/Stanene Browser Releases/0.1.7/A 0.1.7.dmg",
+            ),
+            updates: Path::new(
+                "/Users/me/Library/Application Support/Stanene Browser Releases/updates",
+            ),
+            archives: &archives,
+            feed_url: "https://u.example/app/appcast.xml",
+            version_dir: default_dir,
+        });
+        assert!(
+            default_text
+                .contains("     SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh 0.1.7\n"),
+            "{default_text}"
+        );
+        assert!(
+            !default_text.contains("STANENE_RELEASES_DIR="),
+            "{default_text}"
+        );
+
+        let spaced_text = instructions(&Published {
+            dmg: Path::new("/Volumes/My Releases/0.1.7/A 0.1.7.dmg"),
+            updates: Path::new("/Volumes/My Releases/updates"),
+            archives: &archives,
+            feed_url: "https://u.example/app/appcast.xml",
+            version_dir: Path::new("/Volumes/My Releases/0.1.7"),
+        });
+        assert!(
+            spaced_text.contains(
+                "STANENE_RELEASES_DIR='/Volumes/My Releases' SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh 0.1.7"
+            ),
+            "{spaced_text}"
+        );
     }
 
     #[test]

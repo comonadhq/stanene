@@ -104,12 +104,14 @@ jobs:
           scripts/cef_bump.py scripts/test_cef_bump.py
           scripts/zed_bump.py scripts/test_zed_bump.py
           scripts/bench_budget.py scripts/test_bench_budget.py
+          scripts/test_upload_dsyms_sentry.py
       - name: Run shellcheck
         run: >-
           shellcheck -x
           scripts/backup-profile.sh scripts/restore-profile.sh
           scripts/build-cef-codecs.sh scripts/vendor-gpui.sh
-          scripts/symbolize-crash.sh xtask/dmg/render.sh website/og/render.sh
+          scripts/symbolize-crash.sh scripts/upload-dsyms-sentry.sh
+          xtask/dmg/render.sh website/og/render.sh
       - name: Run actionlint and zizmor
         run: |
           set -euo pipefail
