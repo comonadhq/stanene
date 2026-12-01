@@ -24,16 +24,17 @@ Signed releases built for Team `2NXKTJVY86` embed the public PostHog EU project 
 
 When a panic or native crash occurs, the next launch shows a recovery card:
 
-- In signed releases (`2NXKTJVY86`), clicking **Send** posts a scrubbed Sentry envelope (`app/src/sentry.rs`) to the EU Sentry project (`shocking-energy / stanene-browser`, server-side IP scrubbing enabled).
+- In signed releases (`2NXKTJVY86`), clicking **Send** posts a scrubbed Sentry envelope (`app/src/sentry.rs`) to the EU Sentry project (`comonad / stanene-browser`, server-side IP scrubbing enabled).
 - Rust panics include only location, fixed panic cause category, and scrubbed frames (never raw panic message text). macOS `.ips` crashes include exception details, scrubbed frames, and Mach-O image UUIDs and base addresses for symbolication.
 - If Sentry delivery fails, or in unconfigured builds, the card falls back to **Report...**, composing an email to `hello@comonad.co.uk` with the local panic log or `.ips` file attached.
 
-To upload archived release dSYMs to Sentry after a local `xtask publish`:
+To upload archived release dSYMs to Sentry after a local `xtask publish` (before publishing `appcast.xml`):
 
 ```sh
 SENTRY_AUTH_TOKEN=... scripts/upload-dsyms-sentry.sh <version>
 ```
 
+The script targets `comonad / stanene-browser`, verifies `.dSYM` bundles under `<version>/dSYMs/` against every UUID in `uuids.txt` (`--require-all`), and defaults personal tokens to `https://de.sentry.io` while letting `sntrys_` org tokens use their embedded URL (overridable via `SENTRY_URL`).
 Keep `SENTRY_AUTH_TOKEN` in your local shell only; never commit it to git or GitHub Actions.
 
 To symbolize an emailed macOS `.ips` crash report locally:

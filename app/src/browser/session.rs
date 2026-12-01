@@ -709,11 +709,8 @@ impl BrowserWindow {
         cx.notify();
     }
 
-    /// A card over the page, until it is dismissed: what became of the tabs,
-    /// and a report to send if there is one. It asks before sending
-    /// anything: Send sends the summary shown on it to PostHog (see
-    /// `telemetry`). A build that cannot send, or a report that could not be
-    /// read, offers a mail with the report attached instead.
+    /// Recovery card shown after a crash: asks before sending a scrubbed report
+    /// to Sentry (see `sentry`), or falls back to email compose.
     pub(super) fn render_crash_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.crash_notice.as_ref()?;
         let report = notice

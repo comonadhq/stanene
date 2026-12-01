@@ -64,10 +64,8 @@ impl Profile {
     }
 }
 
-/// Who a build is to be signed by, which decides whether it gets what only
-/// official releases have: the PostHog key and the update feed. Both name
-/// the team whose releases they are for, so a fork signing with its own
-/// Developer ID neither reports into our project nor takes our updates.
+/// Signing identity gating official PostHog, Sentry, and Sparkle keys to one
+/// Apple team so dev, unsigned, and fork builds stay unconfigured.
 #[derive(Debug, PartialEq)]
 pub enum Signing {
     Unsigned,

@@ -8,7 +8,7 @@ Stanene Browser is a GPL-3.0-only macOS browser written in Rust with `gpui` and 
 - Timely Chromium security updates through `pins.json` and the CEF bump bot.
 - Strict GPL-3.0-only compliance: keep `LICENSE` intact, keep `SOURCE_URL` pointing at `https://github.com/vahaah/stanene`, and keep the single credit block in `README.md`.
 - Zero old brand names, domains, or keys outside the single `README.md` credit block. `scripts/name_gate.py` enforces this on every event with no path filter.
-- Telemetry and auto-updates remain off until the fork configures its own keys in S3.
+- Opt-in EU PostHog usage counts, opt-in EU Sentry crash reports, and signed Sparkle updates compile only into Apple team `2NXKTJVY86` releases; dev, unsigned, and fork builds ship with none.
 
 ## Four ways to hurt yourself
 
