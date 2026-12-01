@@ -64,8 +64,6 @@ impl Profile {
     }
 }
 
-/// Signing identity gating official PostHog, Sentry, and Sparkle keys to one
-/// Apple team so dev, unsigned, and fork builds stay unconfigured.
 #[derive(Debug, PartialEq)]
 pub enum Signing {
     Unsigned,

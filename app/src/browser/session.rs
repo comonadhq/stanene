@@ -709,8 +709,6 @@ impl BrowserWindow {
         cx.notify();
     }
 
-    /// Recovery card shown after a crash: asks before sending a scrubbed report
-    /// to Sentry (see `sentry`), or falls back to email compose.
     pub(super) fn render_crash_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.crash_notice.as_ref()?;
         let report = notice
