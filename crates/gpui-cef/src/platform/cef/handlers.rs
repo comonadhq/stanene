@@ -32,6 +32,18 @@ pub(crate) struct AppConfig {
     pub(crate) plain_arguments: Option<Vec<String>>,
 }
 
+// Alloy tabs lack Chrome's BrowserWindowInterface and embedded-prompt
+// variants; disabling PEPC features prevents double-Accept SIGTRAP.
+const ALLOY_DISABLED_FEATURES: &[&str] = &[
+    "MacAppCodeSignClone",
+    "SuppressFullscreenFromUnfocusedView",
+    "FedCm",
+    "UserMediaElement",
+    "UserMediaElementLegacy",
+    "GeolocationElement",
+    "WebAppInstallation",
+];
+
 wrap_app! {
     pub(crate) struct GpuiCefApp {
         config: AppConfig,
@@ -102,12 +114,7 @@ wrap_app! {
             // not take. This comes after everything above that switches a
             // feature off, and adds to what they asked for.
             if browser_process {
-                // Alloy tabs lack Chrome's BrowserWindowInterface and embedded-prompt
-                // variants; disabling PEPC features prevents double-Accept SIGTRAP.
-                super::devtools_pipe::disable_features(
-                    command_line,
-                    super::devtools_pipe::ALLOY_DISABLED_FEATURES,
-                );
+                super::devtools_pipe::disable_features(command_line, ALLOY_DISABLED_FEATURES);
 
                 // A site that asks for a name and password over HTTP: without
                 // this switch Chromium answers with Chrome's own sign-in
@@ -1090,6 +1097,22 @@ mod tests {
         assert_eq!(
             cursor_style(CursorType::NORTHRESIZE),
             cursor_style(CursorType::SOUTHRESIZE)
+        );
+    }
+
+    #[test]
+    fn alloy_disabled_features_keep_cef_defaults_and_disable_pepc_idempotently() {
+        let once = super::super::devtools_pipe::with_features(
+            "AperitifHelpers,GlicActorUi",
+            ALLOY_DISABLED_FEATURES,
+        );
+        let expected = "AperitifHelpers,GlicActorUi,MacAppCodeSignClone,\
+            SuppressFullscreenFromUnfocusedView,FedCm,UserMediaElement,\
+            UserMediaElementLegacy,GeolocationElement,WebAppInstallation";
+        assert_eq!(once, expected);
+        assert_eq!(
+            super::super::devtools_pipe::with_features(&once, ALLOY_DISABLED_FEATURES),
+            expected
         );
     }
 }

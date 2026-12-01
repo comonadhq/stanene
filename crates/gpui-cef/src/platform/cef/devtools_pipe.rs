@@ -152,16 +152,6 @@ pub(crate) fn add_switches(command_line: &mut CommandLine, extensions: &[PathBuf
     disable_features(command_line, &["DisableLoadExtensionCommandLineSwitch"]);
 }
 
-pub(crate) const ALLOY_DISABLED_FEATURES: &[&str] = &[
-    "MacAppCodeSignClone",
-    "SuppressFullscreenFromUnfocusedView",
-    "FedCm",
-    "UserMediaElement",
-    "UserMediaElementLegacy",
-    "GeolocationElement",
-    "WebAppInstallation",
-];
-
 /// Appends Chromium `disable-features` flags while preserving CEF defaults
 /// such as `AperitifHelpers`, which helper process startup depends on.
 pub(crate) fn disable_features(command_line: &mut CommandLine, features: &[&str]) {
@@ -354,7 +344,7 @@ pub fn loaded() -> Result<Vec<(String, PathBuf)>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{with_features, ALLOY_DISABLED_FEATURES};
+    use super::with_features;
 
     #[test]
     fn a_feature_is_added_to_the_ones_that_are_off_already() {
@@ -369,15 +359,5 @@ mod tests {
     #[test]
     fn a_feature_that_is_off_already_is_not_named_twice() {
         assert_eq!(with_features("A,Ours", &["Ours"]), "A,Ours");
-    }
-
-    #[test]
-    fn alloy_disabled_features_keep_cef_defaults_and_disable_pepc_idempotently() {
-        let once = with_features("AperitifHelpers,GlicActorUi", ALLOY_DISABLED_FEATURES);
-        let expected = "AperitifHelpers,GlicActorUi,MacAppCodeSignClone,\
-            SuppressFullscreenFromUnfocusedView,FedCm,UserMediaElement,\
-            UserMediaElementLegacy,GeolocationElement,WebAppInstallation";
-        assert_eq!(once, expected);
-        assert_eq!(with_features(&once, ALLOY_DISABLED_FEATURES), expected);
     }
 }
